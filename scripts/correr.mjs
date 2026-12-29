@@ -5,16 +5,19 @@
 //
 // Entorno: CZPLAY_URL, CZPLAY_USUARIO, CZPLAY_CLAVE (secretos), UDID, DEVICE_NAME, IOS_VERSION (los pone elegir-simulador.mjs),
 // SALIDA (carpeta), WDA_DERIVED (caché de WebDriverAgent), APPIUM_HOME, LIMITE_MIN (tope interno, 14 por defecto),
+// WDA_LANZAR=0 (que Appium lance WDA como antes, en vez de lanzarlo este guion: ver lib/lanzar-wda.mjs),
 // JOB_TOPE_MIN (timeout-minutes del job, 25 por defecto: el del workflow de main) y RESERVA_MIN (lo que se deja para subir, 4).
 // El tope real es el que antes llegue: LIMITE_MIN desde que arranca este guion o el del job menos la reserva (ver lib/tiempo.mjs).
 import { spawn, execFile } from 'node:child_process'
-import { mkdirSync, writeFileSync, readFileSync, existsSync, appendFileSync, statSync } from 'node:fs'
+import { mkdirSync, writeFileSync, readFileSync, existsSync, appendFileSync, statSync, mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { Sesion, pedir, PLAZO_SESION_MS } from './lib/webdriver.mjs'
 import { recorrido, cierre, leerConsola } from './lib/recorrido.mjs'
-import { limpiar } from './lib/limpiar.mjs'
-import { anotaciones } from './lib/anotaciones.mjs'
-import { estadoWda } from './preparar-wda.mjs'
+import { limpiar, variantes } from './lib/limpiar.mjs'
+import { anotaciones, compactar } from './lib/anotaciones.mjs'
+import { estadoWda, rutasWda } from './preparar-wda.mjs'
+import { lanzarWda, resumenLanzar, motivoLanzar, PUERTO_WDA } from './lib/lanzar-wda.mjs'
 import { motivoExec } from './lib/motivo.mjs'
 import { inicioJob, plazoRecorrido, esIntel, umbralArranque } from './lib/tiempo.mjs'
 import { veredictoDe } from './lib/estados.mjs'
@@ -32,6 +35,9 @@ const cfg = {
   derivedData: env.WDA_DERIVED ? resolve(env.WDA_DERIVED) : '',
   appiumHome: env.APPIUM_HOME ? resolve(env.APPIUM_HOME) : join(process.cwd(), '.appium'),
   appium: `http://127.0.0.1:${env.APPIUM_PUERTO || 4723}`,
+  puertoWda: Number(env.WDA_PUERTO || PUERTO_WDA),
+  xcodebuild: env.XCODEBUILD_BIN || 'xcodebuild', // XCODEBUILD_BIN / SIMCTL_BIN: solo para probar el guion fuera de macOS
+  simctlBin: env.SIMCTL_BIN || 'xcrun',
   limiteMs: Math.round(Number(env.LIMITE_MIN || 14) * 60_000),
   topeJobMs: Math.round(Number(env.JOB_TOPE_MIN || 25) * 60_000),
   reservaMs: Math.round(Number(env.RESERVA_MIN || 4) * 60_000),
@@ -145,12 +151,26 @@ async function pararVideo() {
 
 // ───────────── Appium ─────────────
 let servidor = null
+let dirFiltros = null
+/**
+ * Reglas `--log-filters` de Appium: tapa la cuenta y la dirección EN ORIGEN. Hace falta porque el registro solo se limpia en
+ * terminar(), y si GitHub corta el job antes (corrida del 29-dic 16:53) se sube tal cual: llevaba la clave de la cuenta de
+ * prueba en claro (los argumentos de rellenarLogin). El archivo va al temporal del runner, nunca a salida/, y se borra al terminar.
+ */
+function filtrosLog() {
+  const reglas = [...new Set(SECRETOS.flatMap(variantes))].sort((a, b) => b.length - a.length).map(text => ({ text, replacer: '***' }))
+  if (!reglas.length) return []
+  dirFiltros = mkdtempSync(join(env.RUNNER_TEMP || tmpdir(), 'filtros-'))
+  const f = join(dirFiltros, 'log-filters.json')
+  writeFileSync(f, JSON.stringify(reglas), { mode: 0o600 })
+  return ['--log-filters', f]
+}
 async function arrancarAppium() {
   // APPIUM_BIN: solo para probar el guion sin macOS (pruebas/dev/falso-appium.mjs).
   const [bin, previo] = env.APPIUM_BIN ? [process.execPath, [env.APPIUM_BIN]] : [join(process.cwd(), 'node_modules', '.bin', 'appium'), []]
   servidor = spawn(bin, [...previo, 'server', '--address', '127.0.0.1', '--port', new URL(cfg.appium).port, '--log', rutaAppiumLog, '--log-timestamp', '--log-no-colors', '--log-level', env.APPIUM_LOG || 'info', '--session-override',
     // Por defecto Appium cierra una conexión sin actividad a los 600 s: crear la sesión compilando WDA puede tardar más.
-    '--keep-alive-timeout', String(Math.ceil(PLAZO_SESION_MS / 1000) + 300)],
+    '--keep-alive-timeout', String(Math.ceil(PLAZO_SESION_MS / 1000) + 300), ...filtrosLog()],
     { stdio: ['ignore', 'ignore', 'ignore'], env })
   servidor.on('exit', c => log(`Appium salió con código ${c}`))
   for (let i = 0; i < 60; i++) {
@@ -164,7 +184,11 @@ async function pararAppium() {
   await new Promise(res => { const fin = setTimeout(() => { try { p.kill('SIGKILL') } catch { /* ya */ } res() }, 10_000); p.once('exit', () => { clearTimeout(fin); res() }); p.kill('SIGTERM') })
 }
 
-const capacidades = ({ prebuilt = false } = {}) => ({
+const appiumVivo = () => !!servidor && servidor.exitCode === null && servidor.signalCode === null
+/** ¿Sigue Appium ahí? Tras un ECONNRESET el aviso de que su proceso salió puede llegar un poco después: se le pregunta. */
+const appiumResponde = async () => { if (!appiumVivo()) return false; try { await pedir('GET', `${cfg.appium}/status`, undefined, 3_000); return appiumVivo() } catch { return false } }
+
+const capacidades = ({ prebuilt = false, wdaUrl = null } = {}) => ({
   platformName: 'iOS',
   browserName: 'Safari',
   'appium:automationName': 'XCUITest',
@@ -187,25 +211,67 @@ const capacidades = ({ prebuilt = false } = {}) => ({
   'appium:newCommandTimeout': 300,
   ...(cfg.derivedData ? { 'appium:derivedDataPath': cfg.derivedData } : {}),
   // WDA ya compilado (preparar-wda.mjs o la caché): Appium solo lanza `xcodebuild test-without-building`, sin compilar.
-  ...(prebuilt ? { 'appium:usePrebuiltWDA': true } : {}),
+  ...(prebuilt && !wdaUrl ? { 'appium:usePrebuiltWDA': true } : {}),
+  // WDA ya en marcha (lo lanzó este guion): Appium no lanza nada, solo se conecta.
+  ...(wdaUrl ? { 'appium:webDriverAgentUrl': wdaUrl } : {}),
 })
 
+/** Lo que se deja, al lanzar WDA, para crear la sesión después (Safari + conectar con su vista web). */
+const MARGEN_SESION_MS = cfg.simLento ? 90_000 : 45_000
+let wdaPropio = null // el lanzador de WDA: su xcodebuild es el servidor de WDA y sigue vivo durante todo el recorrido
+
 /**
- * Crea la sesión. Con WDA precompilado primero; si eso falla (no por plazo), una vez más dejando que Appium compile:
- * un WDA de la caché que no sirve no debe tumbar la corrida. Cada intento queda en R.sesion.
+ * Crea la sesión, sin pasar de `hasta` (epoch ms) y dejándolo si `cancelado()`.
+ *  1. WDA precompilado → lo lanza este guion (lib/lanzar-wda.mjs: ve la salida de xcodebuild, relanza al momento si XCTest se
+ *     rinde) y la sesión se crea con `webDriverAgentUrl`. Solo si xcodebuild ni siquiera arranca se pasa al plan 2.
+ *  2. Appium lanza el WDA precompilado (usePrebuiltWDA); si eso falla de verdad, una vez más dejando que Appium compile.
+ * Nunca se reintenta con Appium ya apagado o con el paso abandonado: el 29-dic el «reintento» salió a los 0,2 s con
+ * ECONNREFUSED porque el paso ya había agotado su presupuesto y el cierre había apagado Appium.
+ * Cada intento queda en R.sesion (y el arranque de WDA, en R.wdaArranque).
  */
-async function crearSesion() {
+async function crearSesion({ hasta = Infinity, cancelado = () => false } = {}) {
   const t0 = Date.now()
+  const plazo = () => Math.min(PLAZO_SESION_MS, Math.max(30_000, hasta - Date.now()))
   const wda = estadoWda({ derived: cfg.derivedData, ios: cfg.ios, appiumHome: cfg.appiumHome })
   R.sesion = { wdaPrecompilado: wda.listo, motivoWda: wda.motivo ?? null, intentos: [] }
+  if (wda.listo && env.WDA_LANZAR !== '0') {
+    const intento = { via: 'propio', prebuilt: true }
+    R.sesion.intentos.push(intento); guardar()
+    const { proyecto } = rutasWda({ appiumHome: cfg.appiumHome, derived: cfg.derivedData })
+    log(`lanzo WDA yo (xcodebuild test-without-building; ${cfg.simLento ? 'Intel: hasta 7+3 min por intento' : 'hasta 4+2 min por intento'}, 3 intentos como mucho)`)
+    wdaPropio = await lanzarWda({ udid: cfg.udid, ios: cfg.ios, proyecto, derived: cfg.derivedData, rutaLog: join(cfg.salida, 'privado', 'xcodebuild-wda-test.log'),
+      hasta: hasta - MARGEN_SESION_MS, lento: cfg.simLento, cancelado, xcodebuild: cfg.xcodebuild, simctl: cfg.simctlBin, puerto: cfg.puertoWda, log,
+      plazos: env.WDA_PLAZOS ? JSON.parse(env.WDA_PLAZOS) : undefined }) // WDA_PLAZOS: solo para las pruebas
+    R.wdaArranque = { ok: wdaPropio.ok, ms: wdaPropio.ms, previo: wdaPropio.previo || undefined, intentos: wdaPropio.intentos, resumen: resumenLanzar(wdaPropio) }
+    intento.wdaMs = wdaPropio.ms
+    guardar()
+    if (wdaPropio.ok) {
+      const t = Date.now()
+      log(`WDA contesta: creo la sesión con webDriverAgentUrl (plazo ${Math.round(plazo() / 1000)} s)`)
+      try {
+        const s = await Sesion.crear(cfg.appium, capacidades({ wdaUrl: wdaPropio.url }), plazo())
+        intento.ms = Date.now() - t0; intento.sesionMs = Date.now() - t; R.sesion.ms = Date.now() - t0
+        return s
+      } catch (e) {
+        Object.assign(intento, { ms: Date.now() - t0, sesionMs: Date.now() - t, error: limpiar(String(e?.message ?? e), SECRETOS).slice(0, 600) })
+        R.sesion.ms = Date.now() - t0; guardar()
+        throw e
+      }
+    }
+    intento.ms = Date.now() - t0
+    intento.error = motivoLanzar(wdaPropio).slice(0, 600)
+    R.sesion.ms = Date.now() - t0; guardar()
+    if (!wdaPropio.intentos.length || !wdaPropio.intentos.every(i => i.fin === 'no_arranco') || cancelado()) throw new Error(intento.error)
+    log('no pude ni lanzar xcodebuild: dejo que Appium lance WDA')
+  }
   const planes = wda.listo ? [true, false] : [false]
   for (const prebuilt of planes) {
     const t = Date.now()
-    const intento = { prebuilt }
+    const intento = { via: 'appium', prebuilt }
     R.sesion.intentos.push(intento); guardar()
-    log(`creando la sesión ${prebuilt ? 'con WDA precompilado' : 'dejando que Appium compile WDA'} (plazo ${Math.round(PLAZO_SESION_MS / 60000)} min)`)
+    log(`creando la sesión ${prebuilt ? 'con WDA precompilado' : 'dejando que Appium compile WDA'} (plazo ${Math.round(plazo() / 1000)} s)`)
     try {
-      const s = await Sesion.crear(cfg.appium, capacidades({ prebuilt }), PLAZO_SESION_MS)
+      const s = await Sesion.crear(cfg.appium, capacidades({ prebuilt }), plazo())
       intento.ms = Date.now() - t; R.sesion.ms = Date.now() - t0
       return s
     } catch (e) {
@@ -214,6 +280,7 @@ async function crearSesion() {
       R.sesion.ms = Date.now() - t0
       guardar()
       if (!prebuilt || e?.codigo === 'plazo') throw e
+      if (cancelado() || !(await appiumResponde())) { intento.sinReintento = cancelado() ? 'paso abandonado' : 'Appium ya no está'; guardar(); throw e }
       log(`la sesión con WDA precompilado falló (${intento.error.slice(0, 200)}): reintento compilando`)
     }
   }
@@ -228,6 +295,8 @@ const paso = crearPaso({ R, restante, reservaFinalMs: RESERVA_FINAL_MS, log, cap
 function resumen() {
   const l = [`## iPhone simulado — ${R.veredicto}`, '', `${R.simulador.dispositivo || 'iPhone'} · iOS ${R.simulador.ios || '?'} · ${R.ejecucion.runner || 'runner'} · commit ${R.ejecucion.sha || '?'}`, '']
   if (R.wda || R.sesion) l.push(`WebDriverAgent: ${R.wda ? `${R.wda.estado}${R.wda.ms != null ? ` (${Math.round(R.wda.ms / 1000)} s)` : ''}${R.wda.motivo ? ` — ${R.wda.motivo}` : ''}` : '—'} · sesión de Appium: ${R.sesion?.ms != null ? `${Math.round(R.sesion.ms / 1000)} s` : '—'}${R.sesion?.intentos?.length > 1 ? ` (${R.sesion.intentos.length} intentos)` : ''}${R.sesion?.wdaPrecompilado ? ', con WDA precompilado' : ''}`, '')
+  if (R.wdaArranque) l.push(`Arranque de WDA (lanzado por el guion): ${R.wdaArranque.resumen}`, '')
+  if (R.entorno) l.push(`Xcode activo: ${R.entorno.xcode || '?'}${R.entorno.instalados?.length ? ` · instalados: ${R.entorno.instalados.join(', ')}` : ''}`, '')
   if (R.navegador) l.push(`Safari: ${R.navegador.ua.replace(/^Mozilla\/5.0 /, '')} · HLS nativo: \`${R.navegador.hlsNativo || 'no'}\``, '')
   l.push(`Tope del recorrido: ${R.tiempo.topeRecorridoS} s (${R.tiempo.por}) · umbral de arranque: ${R.umbralArranque.s} s (${R.umbralArranque.motivo})`, '')
   const icono = { ok: '✅', fallo: '❌', no_verificable: '❔ no verificable en este simulador:', saltado: '⏭️ saltado:' }
@@ -249,14 +318,18 @@ async function terminar(codigo) {
   await pararVideo().catch(() => {})
   if (existsSync(join(cfg.salida, 'video.mp4'))) R.videoBytes = statSync(join(cfg.salida, 'video.mp4')).size
   await pararAppium().catch(() => {})
+  await wdaPropio?.parar().catch(() => {})
+  if (dirFiltros) { try { rmSync(dirFiltros, { recursive: true, force: true }) } catch { /* nada */ } }
   // Registro de Appium: se guarda limpio de secretos (la cuenta de prueba pasa por sus peticiones) y solo en privado/.
   try {
     if (existsSync(rutaAppiumLog)) {
       const t = limpiar(readFileSync(rutaAppiumLog, 'utf8'), SECRETOS)
       writeFileSync(rutaAppiumLog, t)
-      if (R.veredicto !== 'OK') R.appiumCola = t.split('\n').slice(-80)
+      if (R.veredicto !== 'OK') R.appiumCola = compactar(t.split('\n')).slice(-80) // las repetidas, juntas: si no, 80 «ECONNREFUSED 8100» tapan el error
     }
   } catch { /* nada */ }
+  // El de xcodebuild del lanzador de WDA, igual (no debería llevar nada de la cuenta, pero va a privado/ y se sube).
+  try { const f = join(cfg.salida, 'privado', 'xcodebuild-wda-test.log'); if (existsSync(f)) writeFileSync(f, limpiar(readFileSync(f, 'utf8'), SECRETOS)) } catch { /* nada */ }
   guardar()
   const md = resumen()
   writeFileSync(join(cfg.salida, 'resumen.md'), md)
@@ -271,8 +344,17 @@ for (const sg of ['SIGTERM', 'SIGINT']) process.on(sg, () => { R.error = `cortad
 process.on('uncaughtException', e => { R.error = limpiar(String(e?.stack || e), SECRETOS).slice(0, 800); terminar(1) })
 process.on('unhandledRejection', e => { R.error = limpiar(String(e?.stack || e), SECRETOS).slice(0, 800); terminar(1) })
 
+/** Qué Xcode está activo y cuáles hay (en Intel el activo era el 16.4, con SDK 18.5, y el simulador iOS 26.2: dato para decidir). */
+async function entornoXcode() {
+  const ej = (bin, args) => new Promise(res => execFile(bin, args, { timeout: 15_000 }, (e, o) => res(e ? '' : String(o))))
+  const v = (await ej(cfg.xcodebuild, ['-version'])).trim().split('\n').join(' ')
+  const apps = (await ej('ls', ['/Applications'])).split('\n').filter(x => /^Xcode.*\.app$/.test(x))
+  return { xcode: v || null, instalados: apps }
+}
+
 async function main() {
   if (!cfg.url) throw new Error('falta CZPLAY_URL')
+  if (!cfg.simulado) { try { R.entorno = await entornoXcode() } catch { /* nada */ } }
   let sesion = null
   const ctx = { cfg, R, paso, captura, guardar, log, s: null }
   log(`tope del recorrido: ${R.tiempo.topeRecorridoS} s (${PLAZO.por}; inicio del job ${JOB.fuente || 'desconocido'}) · umbral de arranque ${UMBRAL.ms / 1000} s (${UMBRAL.motivo})${cfg.simLento ? ' · simulador lento (Intel)' : ''}`)
@@ -280,14 +362,17 @@ async function main() {
     // Arranca el tope interno: acaba con gracia (video cerrado, JSON escrito) antes de que el runner mate el paso.
     const tope = new Promise((_, rej) => setTimeout(() => rej(new Abortar(`tope del recorrido agotado (${R.tiempo.topeRecorridoS} s, ${PLAZO.por})`)), Math.max(0, restante())).unref())
     const trabajo = (async () => {
-      await paso('arrancar Appium y abrir Safari en el simulador', async () => {
+      // El primer paso usa todo el tiempo que haya: sin sesión no hay pasos siguientes para los que guardar nada.
+      const presupuesto1 = Math.max(30_000, restante() - 10_000)
+      const hasta1 = Date.now() + presupuesto1
+      await paso('arrancar Appium y abrir Safari en el simulador', async ctl => {
         await arrancarAppium()
-        sesion = await crearSesion()
+        sesion = await crearSesion({ hasta: hasta1, cancelado: () => terminando || !!ctl?.abandonado })
         ctx.s = sesion; sesionActual = sesion
         const c = sesion.capacidades || {}
         R.simulador = { ...R.simulador, plataforma: c.platformVersion || null, dispositivo: c.deviceName || R.simulador.dispositivo, navegador: c.browserName || null }
         return { sesion: 'ok' }
-      }, { critico: true })
+      }, { critico: true, sinReserva: true, presupuestoMs: presupuesto1 })
       empezarVideo()
       await new Promise(r => setTimeout(r, 1500))
       await recorrido(ctx)

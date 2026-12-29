@@ -15,6 +15,33 @@ export const MAX_TEXTO = 900
 const escDatos = s => String(s).replace(/%/g, '%25').replace(/\r/g, '%0D').replace(/\n/g, '%0A')
 const escProp = s => escDatos(s).replace(/:/g, '%3A').replace(/,/g, '%2C')
 const seg = ms => (ms == null ? '—' : `${Math.round(ms / 100) / 10} s`)
+const viaSesion = i => (i.via === 'propio' ? 'WDA lanzado por el guion' : i.prebuilt ? 'Appium con WDA precompilado' : 'Appium compilando WDA')
+
+/** Cada intento de lanzar WDA que no llegó: cómo acabó, hasta qué hito llegó (segundo) y las líneas de xcodebuild que no repiten el motivo. */
+function lineasWda(intentos) {
+  return intentos.flatMap((i, k) => {
+    const igual = k > 0 && intentos[k - 1].motivo === i.motivo
+    const hitos = i.hitos && Object.keys(i.hitos).length ? ` · hitos ${Object.entries(i.hitos).map(([h, s]) => `${h} ${s} s`).join(', ')}` : ''
+    const extra = (i.lineas || []).filter(l => !i.motivo || !l.includes(String(i.motivo).slice(0, 60))).slice(-2).map(l => `   ${l.slice(0, 200)}`)
+    return [`WDA #${i.n} ${i.fin} en ${seg(i.ms)}${i.extendido ? ' (con prórroga)' : ''}${hitos}: ${igual ? 'igual que el anterior' : i.motivo ?? ''}`, ...extra]
+  })
+}
+
+/**
+ * Junta las líneas seguidas que dicen lo mismo (sin la hora): el 29-dic las 12 últimas del registro eran «connect ECONNREFUSED
+ * 127.0.0.1:8100» y tapaban la que importaba («Failed to initialize for UI testing»).
+ */
+export function compactar(lineas) {
+  const sinHora = l => String(l).replace(/^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d:\d+\s*/, '')
+  const out = []
+  for (const l of lineas) {
+    const k = sinHora(l)
+    const u = out[out.length - 1]
+    if (u && u.k === k) { u.n++; continue }
+    out.push({ l, k, n: 1 })
+  }
+  return out.map(x => (x.n > 1 ? `${x.l} (×${x.n})` : x.l))
+}
 
 /** Tapa las URL que no son de esta máquina (127.0.0.1 / localhost se quedan: dicen qué petición a Appium falló). */
 export const taparUrls = t => String(t).replace(/\b(?:https?|wss?):\/\/[^\s"'<>)\]]+/gi, u => (/^\w+:\/\/(127\.0\.0\.1|localhost)(:\d+)?(\/|$)/i.test(u) ? u : '<url>'))
@@ -59,7 +86,9 @@ export function anotaciones(R, secretos = []) {
   out.push(comando(ok ? 'notice' : parcial ? 'warning' : 'error', `iPhone: ${R.veredicto}${parcial && porque ? ` (${porque})` : ''}`, [
     `${R.veredicto} · ${sim.dispositivo || 'iPhone'} · iOS ${sim.ios || '?'} · ${R.duracionS ?? '?'} s · ${R.ejecucion?.runner || 'runner ?'} · commit ${R.ejecucion?.sha || '?'}`,
     `WebDriverAgent antes de la sesión: ${wda}`,
-    `sesión de Appium: ${ses.ms != null ? seg(ses.ms) : '—'}${ses.intentos ? ` · intentos: ${ses.intentos.map(i => `${i.prebuilt ? 'con WDA precompilado' : 'compilando WDA'} ${seg(i.ms)}${i.error ? ' ✖' : ' ✔'}`).join(', ')}` : ''}`,
+    `sesión de Appium: ${ses.ms != null ? seg(ses.ms) : '—'}${ses.intentos ? ` · intentos: ${ses.intentos.map(i => `${viaSesion(i)} ${seg(i.ms)}${i.error ? ' ✖' : ' ✔'}`).join(', ')}` : ''}`,
+    R.wdaArranque ? `arranque de WDA: ${R.wdaArranque.resumen}` : null,
+    R.entorno?.xcode ? `${R.entorno.xcode}${R.entorno.instalados?.length ? ` · instalados: ${R.entorno.instalados.join(' ')}` : ''}` : null,
     R.tiempo || R.umbralArranque ? `tope del recorrido ${R.tiempo?.topeRecorridoS ?? '?'} s (${R.tiempo?.por ?? '?'}) · umbral de arranque ${R.umbralArranque?.s ?? '?'} s (${R.umbralArranque?.motivo ?? '?'})${R.tiempo?.simuladorLento ? ' · simulador lento (Intel)' : ''}` : null,
     R.navegador ? `Safari: HLS nativo ${R.navegador.hlsNativo ? `«${R.navegador.hlsNativo}»` : 'NO'} · viewport ${R.navegador.viewport ? JSON.stringify(R.navegador.viewport) : '?'}` : null,
   ].filter(Boolean).join('\n'), secretos))
@@ -87,7 +116,9 @@ export function anotaciones(R, secretos = []) {
       ...giro,
       ...(R.pasos || []).filter(p => estadoDe(p) === 'saltado').slice(0, 4).map(p => `⤼ ${p.n}. ${p.nombre}: ${String(p.error ?? '').slice(0, 120)}`),
       // Si la sesión se intentó dos veces, el primer error (con WDA precompilado) también cuenta: el paso solo guarda el último.
-      ...((R.sesion?.intentos?.length > 1) ? R.sesion.intentos.filter(i => i.error).slice(0, -1).map(i => `sesión ${i.prebuilt ? 'con WDA precompilado' : 'compilando WDA'}: ${i.error}`) : []),
+      ...((R.sesion?.intentos?.length > 1) ? R.sesion.intentos.filter(i => i.error).slice(0, -1).map(i => `sesión ${viaSesion(i)}: ${i.error}`) : []),
+      // Cada intento de lanzar WDA que no llegó, con las líneas de xcodebuild que lo explican.
+      ...(R.wdaArranque && !R.wdaArranque.ok ? lineasWda(R.wdaArranque.intentos || []) : []),
       R.error ? `general: ${R.error}` : null,
     ].filter(Boolean).join('\n')
     out.push(comando(parcial ? 'warning' : 'error', parcial ? 'No verificable' : 'Error', texto || 'sin detalle (mira veredicto)', secretos))
@@ -100,7 +131,7 @@ export function anotaciones(R, secretos = []) {
   if (!ok && R.appiumCola?.length) {
     // Solo lo que explica un fallo, y sin tiras largas (llaves, identificadores de sesión).
     const utiles = R.appiumCola.filter(l => /error|fail|exception|timed? ?out|xcodebuild|WebDriverAgent|WDA|unable|cannot|could not|refused|orientation|rotation/i.test(l))
-    const cola = (utiles.length ? utiles : R.appiumCola).slice(-12).map(l => l.replace(/[A-Za-z0-9+/_=-]{40,}/g, '…').slice(0, 220))
+    const cola = compactar(utiles.length ? utiles : R.appiumCola).slice(-12).map(l => l.replace(/[A-Za-z0-9+/_=-]{40,}/g, '…').slice(0, 220))
     out.push(comando('warning', 'Appium (final del registro)', cola.join('\n'), secretos))
   }
   return out.slice(0, MAX_ANOTACIONES)

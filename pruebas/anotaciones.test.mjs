@@ -55,7 +55,7 @@ test('primera corrida (FALLO): veredicto, pasos, error exacto, capturas y cola d
 test('OK: notice con el arranque y el estado del <video>', () => {
   const d = anotaciones(ok1(), SECRETOS).map(decodificar)
   assert.equal(d[0].nivel, 'notice')
-  assert.match(d[0].texto, /sesión de Appium: 48 s · intentos: con WDA precompilado 48 s ✔/)
+  assert.match(d[0].texto, /sesión de Appium: 48 s · intentos: Appium con WDA precompilado 48 s ✔/)
   const v = d.find(x => x.titulo === 'Video')
   assert.equal(v.nivel, 'notice')
   assert.match(v.texto, /primer avance 2100 ms, 5 s de video a 7300 ms/)

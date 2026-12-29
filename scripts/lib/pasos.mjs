@@ -13,14 +13,17 @@ const esperarHasta = (promesa, ms) => Promise.race([promesa.then(() => true, () 
  *   critico        si falla, se corta el resto (no tiene sentido seguir sin haber entrado, por ejemplo);
  *   presupuestoMs  tiempo máximo; si se agota, el paso queda en `siAgota` (fallo por defecto) y se sigue con el siguiente;
  *   minimoMs       si al recorrido le queda menos que esto (sin contar la reserva del final), el paso se salta;
- *   final          el último paso: puede usar la reserva del final.
+ *   final          el último paso: puede usar la reserva del final;
+ *   sinReserva     tampoco guarda la reserva del final (el primero: si no arranca, no hay pasos siguientes para los que guardarla).
  * `fn` puede lanzar un error con `noVerificable` (el simulador no pudo comprobarlo) o `saltado` (no hacía falta).
+ * `fn` recibe `{ abandonado }`: pasa a verdadero cuando se agota el presupuesto, para que lo que siga corriendo por dentro
+ * (reintentos, esperas) lo vea y no empiece nada nuevo.
  */
 export function crearPaso({ R, restante, reservaFinalMs = 0, log = () => {}, captura = async () => {}, guardar = () => {}, sesion = () => null, limpiar = t => t, Abortar = Error, graciaMs = 20_000 }) {
-  return async function paso(nombre, fn, { critico = false, presupuestoMs = Infinity, minimoMs = 0, siAgota = 'fallo', final = false } = {}) {
+  return async function paso(nombre, fn, { critico = false, presupuestoMs = Infinity, minimoMs = 0, siAgota = 'fallo', final = false, sinReserva = false } = {}) {
     const p = { n: R.pasos.length + 1, nombre, ok: false, estado: 'en curso' }
     R.pasos.push(p)
-    const disponible = restante() - (final ? 0 : reservaFinalMs)
+    const disponible = restante() - (final || sinReserva ? 0 : reservaFinalMs)
     if (minimoMs && disponible < minimoMs) {
       Object.assign(p, { estado: 'saltado', error: `sin tiempo: quedan ${Math.max(0, Math.round(disponible / 1000))} s y el paso necesita ${Math.round(minimoMs / 1000)} s`, ms: 0 })
       log(`⤼ ${p.n}. ${nombre}: ${p.error}`); guardar(); return false
@@ -29,12 +32,14 @@ export function crearPaso({ R, restante, reservaFinalMs = 0, log = () => {}, cap
     guardar()
     const t = Date.now()
     log(`▶ ${p.n}. ${nombre} (presupuesto ${Math.round(presupuesto / 1000)} s)`)
-    const trabajo = Promise.resolve().then(fn)
+    const ctl = { abandonado: false }
+    const trabajo = Promise.resolve().then(() => fn(ctl))
     let reloj
     const agotado = new Promise(r => { reloj = setTimeout(() => r(AGOTADO), presupuesto); reloj.unref?.() })
     try {
       const v = await Promise.race([trabajo, agotado])
       if (v === AGOTADO) {
+        ctl.abandonado = true
         Object.assign(p, { estado: siAgota, error: `presupuesto de ${Math.round(presupuesto / 1000)} s agotado${siAgota === 'no_verificable' ? ' (no verificable en este simulador)' : ''}` })
         // Que lo abandonado se deshaga antes de seguir: sus peticiones NUEVAS a Appium fallan al momento (las que ya iban, acaban).
         const s = sesion()
