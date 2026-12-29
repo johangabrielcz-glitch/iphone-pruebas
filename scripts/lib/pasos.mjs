@@ -15,7 +15,8 @@ const esperarHasta = (promesa, ms) => Promise.race([promesa.then(() => true, () 
  *   minimoMs       si al recorrido le queda menos que esto (sin contar la reserva del final), el paso se salta;
  *   final          el último paso: puede usar la reserva del final;
  *   sinReserva     tampoco guarda la reserva del final (el primero: si no arranca, no hay pasos siguientes para los que guardarla).
- * `fn` puede lanzar un error con `noVerificable` (el simulador no pudo comprobarlo) o `saltado` (no hacía falta).
+ * `fn` puede lanzar un error con `noVerificable` (el simulador no pudo comprobarlo), `saltado` (no hacía falta) o `aviso`
+ * (funcionó con un tropiezo que un usuario notaría).
  * `fn` recibe `{ abandonado }`: pasa a verdadero cuando se agota el presupuesto, para que lo que siga corriendo por dentro
  * (reintentos, esperas) lo vea y no empiece nada nuevo.
  */
@@ -51,7 +52,7 @@ export function crearPaso({ R, restante, reservaFinalMs = 0, log = () => {}, cap
     } catch (e) {
       p.error = limpiar(String(e?.message ?? e)).slice(0, 1500)
       if (e?.detalle) p.detalle = e.detalle
-      p.estado = e?.saltado ? 'saltado' : e?.noVerificable ? 'no_verificable' : 'fallo'
+      p.estado = e?.saltado ? 'saltado' : e?.noVerificable ? 'no_verificable' : e?.aviso ? 'aviso' : 'fallo'
     } finally { clearTimeout(reloj) }
     p.ok = p.estado === 'ok'
     p.ms = Date.now() - t

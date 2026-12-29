@@ -35,7 +35,16 @@ async function manejar(m, u, b) {
     const id = `e${++n}`; handles.set(id, h); return ok({ 'element-6066-11e4-a52e-4f735466cecf': id })
   }
   const c = /^\/element\/(e\d+)\/click$/.exec(ruta)
-  if (m === 'POST' && c) { await handles.get(c[1]).tap({ timeout: 5000 }); return ok(null) }
+  if (m === 'POST' && c) {
+    // nativeWebTap toca en las COORDENADAS del elemento: si el elemento no recibe toques (pointer-events: none, como el punto
+    // libre de la prueba), el toque cae sobre lo que haya debajo. Playwright se negaría a tocarlo; aquí se toca el punto.
+    const h = handles.get(c[1])
+    if (await h.evaluate(e => getComputedStyle(e).pointerEvents === 'none')) {
+      const b = await h.boundingBox(); if (!b) return mal(404, 'no such element', 'sin caja')
+      await page.touchscreen.tap(b.x + b.width / 2, b.y + b.height / 2); return ok(null)
+    }
+    await h.tap({ timeout: 5000 }); return ok(null)
+  }
   // Giro. FALSO_GIRO=falla: como el Mac Intel del 29-dic (tarda y da «Unable To Rotate Device» sin girar).
   // FALSO_GIRO=tarde: gira, pero WDA contesta 500 igual. FALSO_GIRO_MS: cuánto tarda en contestar (por defecto 3 s).
   const girarA = async horizontal => {

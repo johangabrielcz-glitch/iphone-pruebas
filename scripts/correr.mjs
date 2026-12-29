@@ -299,10 +299,11 @@ function resumen() {
   if (R.entorno) l.push(`Xcode activo: ${R.entorno.xcode || '?'}${R.entorno.instalados?.length ? ` · instalados: ${R.entorno.instalados.join(', ')}` : ''}`, '')
   if (R.navegador) l.push(`Safari: ${R.navegador.ua.replace(/^Mozilla\/5.0 /, '')} · HLS nativo: \`${R.navegador.hlsNativo || 'no'}\``, '')
   l.push(`Tope del recorrido: ${R.tiempo.topeRecorridoS} s (${R.tiempo.por}) · umbral de arranque: ${R.umbralArranque.s} s (${R.umbralArranque.motivo})`, '')
-  const icono = { ok: '✅', fallo: '❌', no_verificable: '❔ no verificable en este simulador:', saltado: '⏭️ saltado:' }
+  const icono = { ok: '✅', fallo: '❌', aviso: '⚠️ aviso:', no_verificable: '❔ no verificable en este simulador:', saltado: '⏭️ saltado:' }
   l.push('| # | Paso | Resultado | Tiempo |', '|---|---|---|---|')
   for (const p of R.pasos) l.push(`| ${p.n} | ${p.nombre} | ${p.ok ? '✅' : `${icono[p.estado] || '❌'} ${(p.error || '').replace(/\|/g, '/').slice(0, 220)}`} | ${p.ms != null ? Math.round(p.ms / 100) / 10 + ' s' : '—'} |`)
   const v = R.pasos.find(p => /^Ver:/.test(p.nombre))?.detalle
+  if (v?.pregunta) l.push('', `Pregunta de idioma: salió a los **${v.pregunta.ms ?? '—'} ms** del toque («${v.pregunta.texto || '?'}»), opciones ${(v.pregunta.opciones || []).map(o => `«${o.texto}»`).join(' / ') || '—'}; la prueba contestó ${v.pregunta.eleccion ?? '—'}${v.pregunta.respuestaMs != null ? ` a los ${v.pregunta.respuestaMs} ms` : ''}${v.pregunta.otraVez ? ' y volvió a salir' : ''}`)
   if (v) l.push('', `Arranque (medido en ${v.medida ?? 'sondeo'}): primer avance a los **${v.primerAvanceMs ?? '—'} ms**, 5 s de video a los **${v.cincoSegundosMs ?? '—'} ms** (umbral ${R.umbralArranque.s} s) · audio: ${v.audio ? 'sí' : 'no'}${v.audioVerificable ? '' : ' (no verificable)'} · formato ${v.final?.formato ?? '?'} ${v.final?.ancho ?? '?'}×${v.final?.alto ?? '?'} · fuente ${v.fuente ? (v.fuente.web ? 'web' : 'torrent') + ' ' + (v.fuente.proveedor || '') : '?'}`)
   if (R.error) l.push('', `**Error general:** ${R.error}`)
   return limpiar(l.join('\n'), SECRETOS) + '\n'

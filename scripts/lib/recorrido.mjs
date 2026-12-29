@@ -5,6 +5,7 @@
 // Cada paso queda en `resultado.pasos` con su tiempo; un paso que falla no tumba los demás cuando se puede seguir.
 import * as P from './pagina.mjs'
 import { girar, clasificarGiro, reanudarYComprobar } from './giro.mjs'
+import { ordenarCandidatas, bastantes, elegirRespuesta, juzgarArranque } from './arranque.mjs'
 
 const dormir = ms => new Promise(r => setTimeout(r, ms))
 
@@ -25,13 +26,13 @@ export async function esperar(s, fn, { ms = 10_000, cada = 500, args = [] } = {}
  * para Safari. Si la app no reaccionó, un click por JavaScript, y queda apuntado cuál hizo falta (`gesto`).
  * `efecto` es una función de la página que dice si el toque surtió efecto.
  */
-export async function tocar(s, css, { efecto, ms = 5_000 } = {}) {
+export async function tocar(s, css, { efecto, ms = 5_000, args = [] } = {}) {
   const el = await s.elemento(css)
   await s.click(el)
   if (!efecto) return 'nativo'
-  if (await esperar(s, efecto, { ms })) return 'nativo'
+  if (await esperar(s, efecto, { ms, args })) return 'nativo'
   await s.js(sel => { const e = document.querySelector(sel); if (e) e.click() }, css)
-  if (await esperar(s, efecto, { ms })) return 'js'
+  if (await esperar(s, efecto, { ms, args })) return 'js'
   return null
 }
 
@@ -90,6 +91,8 @@ export async function recorrido(ctx) {
   }, { critico: true, presupuestoMs: 150_000 })
 
   // ───── 3. Elegir una película con fuente latino ─────
+  // Las que elegiría un usuario normal mirando la ficha: «Listo para ver» con el chip «Latino» y sin «En latino puede tardar».
+  // La app pone «LISTA» después de pedir desde este mismo iPhone la lista y el primer trozo de cada opción (arranque.mjs).
   const elegidas = []
   await paso('elegir películas con fuente latino', async () => {
     const hay = await esperar(s, () => { const c = window.__cz.ctl.catalogo.value; return ((c.peliculas || c.datos?.peliculas || []).length) > 5 }, { ms: 45_000, cada: 1000 })
@@ -98,19 +101,30 @@ export async function recorrido(ctx) {
     const probadas = []
     const desde = Date.now()
     for (const t of lista) {
-      // Máximo 6 fichas y 2 minutos: cada una pone a la app a comprobar fuentes de verdad.
-      if (elegidas.length >= 2 || probadas.length >= 6 || Date.now() - desde > 120_000) break
+      // Hasta tener dos «fuertes», con un máximo de 6 fichas y 2 minutos: cada una pone a la app a comprobar fuentes de verdad.
+      if (bastantes(probadas) || probadas.length >= 6 || Date.now() - desde > 120_000) break
       await s.js(P.irFicha, t.id)
-      const d = await esperar(s, id => { const x = window.__cz.ctl.disponibilidad.value[id]; return x && x.estado !== 'COMPROBANDO' ? { estado: x.estado, calidades: x.calidades || [], idiomas: x.idiomas || [] } : null }, { ms: 40_000, cada: 1000, args: [t.id] })
+      const d = await esperar(s, id => { const x = window.__cz.ctl.disponibilidad.value[id]; return x && x.estado !== 'COMPROBANDO' ? { estado: x.estado, calidades: x.calidades || [], idiomas: x.idiomas || [], enDuda: x.enDuda || null, buscando: x.buscando || null } : null }, { ms: 40_000, cada: 1000, args: [t.id] })
       probadas.push({ ...t, disp: d })
-      if (d && (d.estado === 'LISTA' || d.estado === 'TARDA') && d.idiomas.includes('LATINO')) elegidas.push({ ...t, disp: d })
     }
+    elegidas.push(...ordenarCandidatas(probadas).slice(0, 2))
     R.catalogo = { probadas, elegidas: elegidas.map(e => e.id) }
     if (!elegidas.length) throw new Error(`ninguna de las ${probadas.length} películas probadas dio LISTA/TARDA con latino`)
-    return { elegidas: elegidas.map(e => `${e.titulo} (${e.disp.estado}, ${e.disp.calidades.join('/')}p)`), probadas: probadas.length }
+    return { elegidas: elegidas.map(e => `${e.titulo} (${e.disp.estado}, ${e.disp.calidades.join('/')}p${e.fuerza === 2 ? '' : ', latino en duda o tarda'})`), probadas: probadas.length }
   }, { critico: true, presupuestoMs: 240_000 })
 
   const verYMedir = async (peli, etiqueta) => {
+    // Un reproductor que siguió abierto (el Volver anterior no lo cerró) taparía este «Ver»: la app solo pasa a la pantalla del
+    // reproductor cuando antes no había nada abierto (29-dic: la ficha nueva se quedó con «Ver» y sin <video>). Una persona no
+    // llega a otra ficha sin cerrarlo; la prueba lo cierra por JavaScript y lo deja apuntado (el paso de Volver ya falló aparte).
+    const previo = await s.js(P.tituloAbierto).catch(() => null)
+    let cierreForzado = null
+    if (previo && (previo.ver || previo.espera)) {
+      await s.js(() => { const c = window.__cz.ctl; try { c.cerrarReproductor() } catch (e) { /* nada */ } try { c.cancelarEspera && c.cancelarEspera() } catch (e) { /* nada */ } return true }).catch(() => {})
+      const cerrado = await esperar(s, () => { const c = window.__cz.ctl; return !c.ver.value && !c.espera.value }, { ms: 5_000 })
+      cierreForzado = `la prueba cerró por JavaScript el reproductor que seguía abierto (${previo.ver ?? previo.espera})${cerrado ? '' : ' y no se cerró'}`
+      log(`  ${cierreForzado}`)
+    }
     await s.js(P.irFicha, peli.id)
     await esperar(s, () => !!document.querySelector('button'), { ms: 5_000 })
     // La etiqueta de la ficha tiene que dejar ver («Ver», no «Comprobando…»).
@@ -120,13 +134,16 @@ export async function recorrido(ctx) {
     await s.js(P.marcarBoton, 'Ver', 'ver')
     await s.js(P.marcarArranque).catch(() => {}) // la página apunta sus propios tiempos (sondear por WebDriver es lento)
     const t0 = Date.now()
-    const gesto = await tocar(s, '[data-jt="ver"]', { efecto: () => !!(window.__cz.ctl.ver.value || window.__cz.ctl.espera.value), ms: 6_000 })
-    if (!gesto) throw new Error('el toque en «Ver» no abrió el reproductor ni con toque táctil ni con JavaScript')
+    // Que el toque abra ESTA película (no basta con que haya algo abierto).
+    const abreEsta = id => { const c = window.__cz.ctl; const v = c.ver.value, e = c.espera.value; return !!((v && v.titulo && v.titulo.id === id) || (e && e.titulo && e.titulo.id === id)) }
+    const gesto = await tocar(s, '[data-jt="ver"]', { efecto: abreEsta, args: [peli.id], ms: 6_000 })
+    if (!gesto) throw Object.assign(new Error('el toque en «Ver» no abrió el reproductor ni con toque táctil ni con JavaScript'), { detalle: { pelicula: peli.titulo, cierreForzado } })
     // Medir hasta 15 s más que el umbral: lo que importa es llegar a 5 s de reproducción antes del umbral (30 s; 45 s en Intel).
-    const ventana = Math.max(45_000, umbral + 15_000)
+    const margen = Math.max(45_000, umbral + 15_000)
+    let ventanaFin = t0 + margen
     const serie = []
-    let aToques = 0, primer = null, cinco = null, pagina = null
-    while (Date.now() - t0 < ventana) {
+    let aToques = 0, primer = null, cinco = null, pagina = null, pregunta = null
+    while (Date.now() < ventanaFin) {
       if (s.corte?.()) break
       const [v, ver, a] = await Promise.all([s.js(P.video).catch(() => null), s.js(P.estadoVer).catch(() => null), s.js(P.leerArranque).catch(() => null)])
       const ms = Date.now() - t0
@@ -137,6 +154,27 @@ export async function recorrido(ctx) {
       if (cinco != null || pagina?.cinco != null) break
       if (ver?.pideToque && aToques < 2) { aToques++; await captura(`${etiqueta}-toca-para-ver`); await s.js(P.marcarCss, '[data-prueba="toca-para-ver"]', 'toca'); await tocar(s, '[data-jt="toca"]').catch(() => {}) }
       if (ver?.agotado) break
+      // «El latino no está respondiendo ahora. ¿Seguir en inglés?»: queda apuntado cuándo salió y se contesta como una persona
+      // que quiere ver la película ya (arranque.elegirRespuesta), con un toque real; desde ahí, el mismo margen para arrancar.
+      if (ver?.pregunta) {
+        if (!pregunta) {
+          pregunta = { msSondeo: ms, texto: ver.pregunta.texto, pregunta: ver.pregunta.pregunta, opciones: ver.pregunta.opciones, eleccion: elegirRespuesta(ver.pregunta.opciones), gesto: null }
+          log(`  pregunta de idioma a los ${ms} ms: «${pregunta.texto}» → ${pregunta.eleccion ?? 'sin respuesta posible'}`)
+          await captura(`${etiqueta}-pregunta-idioma`)
+          if (!pregunta.eleccion) break
+          await s.js(P.marcarRespuesta).catch(() => {})
+          pregunta.gesto = await tocar(s, `[data-prueba="idioma-${pregunta.eleccion.toLowerCase()}"]`, { efecto: () => !document.querySelector('[data-prueba="pregunta-idioma"]'), ms: 6_000 })
+            .catch(e => { pregunta.errorRespuesta = String(e?.message ?? e).slice(0, 160); return null })
+          pregunta.respondidaSondeoMs = Date.now() - t0
+          if (!pregunta.gesto) break
+          ventanaFin = Math.max(ventanaFin, Date.now() + margen)
+          continue
+        }
+        // Volvió a salir después de contestar: el otro idioma tampoco arrancó.
+        pregunta.otraVez = ms
+        await captura(`${etiqueta}-pregunta-otra-vez`)
+        break
+      }
       await dormir(1000)
     }
     const v = await s.js(P.video)
@@ -152,8 +190,19 @@ export async function recorrido(ctx) {
     const audio = !v.muted && v.vol > 0 && (!audioVerificable || v.bytesAudio > 0)
     await captura(`${etiqueta}-reproduciendo`)
     const m = { pelicula: peli.titulo, gesto, primerAvanceMs: primer, cincoSegundosMs: cinco, medida, sondeo, umbralMs: umbral, aToquesParaVer: aToques, final: v, fuente, audio, audioVerificable, estadoVer: ver, serie }
-    if (cinco == null || cinco > umbral) throw Object.assign(new Error(`el video no llegó a 5 s de reproducción en ${umbralS} s (primer avance: ${primer ?? 'nunca'} ms; t=${v.t}, rs=${v.rs}, ns=${v.ns}, err=${v.err ? v.err.code : '-'}, pideToque=${ver.pideToque}, agotado=${ver.agotado})`), { detalle: m })
-    if (!audio) throw Object.assign(new Error(`el video avanza pero sin audio (muted=${v.muted}, vol=${v.vol}, bytesAudio=${v.bytesAudio})`), { detalle: m })
+    if (cierreForzado) m.cierreForzado = cierreForzado
+    if (pregunta) {
+      // Con el reloj de la página si lo hubo (el sondeo por WebDriver la ve segundos tarde en el simulador).
+      m.pregunta = {
+        ms: pagina?.pregunta ?? pregunta.msSondeo, texto: pregunta.texto, pregunta: pregunta.pregunta, opciones: pregunta.opciones,
+        eleccion: pregunta.eleccion, gesto: pregunta.gesto, respuestaMs: pregunta.gesto ? (pagina?.respuesta ?? pregunta.respondidaSondeoMs) : null,
+        otraVez: pregunta.otraVez ?? null, errorRespuesta: pregunta.errorRespuesta ?? null,
+      }
+    }
+    const j = juzgarArranque({ cinco, umbral, pregunta: m.pregunta?.ms ?? null, respuesta: m.pregunta?.respuestaMs ?? null, eleccion: pregunta?.eleccion, textoPregunta: pregunta?.texto, otraVez: !!pregunta?.otraVez, audio })
+    const foto = `primer avance: ${primer ?? 'nunca'} ms; t=${v.t}, rs=${v.rs}, ns=${v.ns}, err=${v.err ? v.err.code : '-'}, pideToque=${ver.pideToque}, agotado=${ver.agotado}${audio ? '' : `, muted=${v.muted}, vol=${v.vol}, bytesAudio=${v.bytesAudio}`}`
+    if (j.estado === 'fallo') throw Object.assign(new Error(`${j.mensaje} (${foto})`), { detalle: m })
+    if (j.estado === 'aviso') throw Object.assign(new Error(j.mensaje), { aviso: true, detalle: m })
     return m
   }
 
@@ -214,23 +263,42 @@ export async function recorrido(ctx) {
   }, { presupuestoMs: (lento ? 170 : 110) * 1000, minimoMs: 30_000, siAgota: 'no_verificable' })
 
   // ───── 6. Volver ─────
+  // «Volver» es la flecha de arriba del reproductor: <Ctl i="ATRAS"> → button[aria-label="ATRAS"] (Reproductor.tsx de la PWA).
+  // Solo existe mientras se ven los controles, que se esconden a los 4 s si el video avanza; en el simulador cada lectura por
+  // WebDriver puede tardar varios segundos, así que entre verla y tocarla puede desaparecer: se reintenta. Para sacarlos se toca
+  // FUERA del centro: la pregunta de idioma va centrada y se come los toques de su cuadro (29-dic: el toque en el centro cayó
+  // en ella y los controles nunca salieron).
+  const ATRAS = 'button[aria-label="ATRAS"]'
   const volver = async nombre => {
     // Sin reproductor abierto (el «Ver» de antes se saltó o no llegó a abrirlo) no hay nada que comprobar aquí.
     if (!(await s.js(() => !!(window.__cz && window.__cz.ctl.ver.value)).catch(() => true))) throw saltado('no hay reproductor abierto que cerrar (el «Ver» anterior no lo abrió o se saltó)')
-    // Los controles se esconden: un toque en el video los saca; luego «Volver» (la flecha).
-    if (!(await s.js(P.marcarCss, 'button[aria-label="ATRAS"]', 'atras'))) {
-      await s.js(P.marcarCss, '[data-video]', 'pantalla')
-      await tocar(s, '[data-jt="pantalla"]').catch(() => {})
-      await esperar(s, () => !!document.querySelector('button[aria-label="ATRAS"]'), { ms: 4_000, cada: 400 })
-      await s.js(P.marcarCss, 'button[aria-label="ATRAS"]', 'atras')
+    const preguntaEnPantalla = await s.js(P.estadoVer).then(x => x.pregunta, () => null)
+    const intentos = []
+    let gesto = null
+    for (let i = 1; i <= 4 && !gesto; i++) {
+      if (s.corte?.()) break
+      const it = { n: i }
+      intentos.push(it)
+      if (!(await s.js(c => !!document.querySelector(c), ATRAS).catch(() => false))) {
+        it.punto = await s.js(P.marcarPuntoLibre, 'punto').catch(() => null)
+        try { await s.click(await s.elemento('[data-jt="punto"]')); it.toque = 'ok' } catch (e) { it.toque = String(e?.message ?? e).slice(0, 120) }
+        it.controles = !!(await esperar(s, c => !!document.querySelector(c), { ms: 4_000, cada: 300, args: [ATRAS] }))
+        if (!it.controles) continue
+      }
+      try { await s.click(await s.elemento(ATRAS)); it.atras = 'tocado' } catch (e) { it.atras = String(e?.message ?? e).slice(0, 120); continue }
+      if (await esperar(s, () => !window.__cz.ctl.ver.value, { ms: 6_000 })) { gesto = 'nativo'; break }
+      // El toque táctil llegó y no cerró: un click por JavaScript, y queda apuntado que hizo falta.
+      const clic = await s.js(c => { const b = document.querySelector(c); if (b) b.click(); return !!b }, ATRAS).catch(() => false)
+      if (clic && await esperar(s, () => !window.__cz.ctl.ver.value, { ms: 6_000 })) gesto = 'js'
     }
-    const gesto = await tocar(s, '[data-jt="atras"]', { efecto: () => !window.__cz.ctl.ver.value, ms: 6_000 })
+    await s.js(P.quitarPuntoLibre).catch(() => {})
     await dormir(800)
     const v = await s.js(P.video)
     await captura(nombre)
-    if (!gesto) throw new Error('el botón Volver no cerró el reproductor')
-    if (v.existe && v.tieneSrc) throw new Error('al volver el <video> sigue con fuente puesta')
-    return { gesto, tieneSrc: !!v.tieneSrc }
+    const d = { gesto, intentos, preguntaEnPantalla }
+    if (!gesto) throw Object.assign(new Error(`el botón Volver no cerró el reproductor (${intentos.length} intento(s): ${intentos.map(x => `#${x.n} ${x.toque ? `toque fuera ${x.toque}, controles ${x.controles ? 'sí' : 'no'}` : 'controles ya visibles'}${x.atras ? `, Volver ${x.atras}` : ''}`).join(' · ')}${preguntaEnPantalla ? `; con la pregunta de idioma en pantalla («${preguntaEnPantalla.texto}»)` : ''})`), { detalle: d })
+    if (v.existe && v.tieneSrc) throw Object.assign(new Error('al volver el <video> sigue con fuente puesta'), { detalle: d })
+    return { ...d, tieneSrc: !!v.tieneSrc }
   }
   await paso('Volver cierra el reproductor y suelta el video', () => volver('06-volver'), { presupuestoMs: (lento ? 120 : 75) * 1000, minimoMs: 30_000 })
 
