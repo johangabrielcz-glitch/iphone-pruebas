@@ -36,10 +36,23 @@ async function manejar(m, u, b) {
   }
   const c = /^\/element\/(e\d+)\/click$/.exec(ruta)
   if (m === 'POST' && c) { await handles.get(c[1]).tap({ timeout: 5000 }); return ok(null) }
-  if (m === 'POST' && ruta === '/appium/device/orientation') {
+  // Giro. FALSO_GIRO=falla: como el Mac Intel del 29-dic (tarda y da «Unable To Rotate Device» sin girar).
+  // FALSO_GIRO=tarde: gira, pero WDA contesta 500 igual. FALSO_GIRO_MS: cuánto tarda en contestar (por defecto 3 s).
+  const girarA = async horizontal => {
     const v = page.viewportSize(); const largo = Math.max(v.width, v.height), corto = Math.min(v.width, v.height)
-    await page.setViewportSize(b.orientation === 'LANDSCAPE' ? { width: largo, height: corto } : { width: corto, height: largo }); return ok(null)
+    await page.setViewportSize(horizontal ? { width: largo, height: corto } : { width: corto, height: largo })
   }
+  const giro = async horizontal => {
+    const modo = process.env.FALSO_GIRO || ''
+    await new Promise(r => setTimeout(r, Number(process.env.FALSO_GIRO_MS || 3000)))
+    if (modo === 'falla' && horizontal) return mal(500, 'unknown error', 'Unable To Rotate Device')
+    await girarA(horizontal)
+    return modo === 'tarde' && horizontal ? mal(500, 'unknown error', 'Unable To Rotate Device') : ok(null)
+  }
+  if (m === 'POST' && ruta === '/appium/device/orientation') return giro(b.orientation === 'LANDSCAPE')
+  if (m === 'POST' && ruta === '/rotation') return giro(b.z === 90 || b.z === 270)
+  if (m === 'POST' && ruta === '/appium/settings') return ok(null)
+  if (m === 'GET' && ruta === '/screenshot') return ok((await page.screenshot()).toString('base64'))
   if (m === 'GET' && ruta === '/se/log/types') return ok(['syslog', 'safariConsole'])
   if (m === 'POST' && ruta === '/se/log') return ok([{ level: 'INFO', message: 'registro falso' }])
   return mal(404, 'unknown command', `${m} ${ruta}`)

@@ -4,7 +4,9 @@
 // o se agota el tiempo (el JSON se reescribe tras cada paso y el video se cierra con SIGINT, que es como simctl lo finaliza).
 //
 // Entorno: CZPLAY_URL, CZPLAY_USUARIO, CZPLAY_CLAVE (secretos), UDID, DEVICE_NAME, IOS_VERSION (los pone elegir-simulador.mjs),
-// SALIDA (carpeta), WDA_DERIVED (caché de WebDriverAgent), APPIUM_HOME, LIMITE_MIN (tope interno, 13 por defecto).
+// SALIDA (carpeta), WDA_DERIVED (caché de WebDriverAgent), APPIUM_HOME, LIMITE_MIN (tope interno, 14 por defecto),
+// JOB_TOPE_MIN (timeout-minutes del job, 25 por defecto: el del workflow de main) y RESERVA_MIN (lo que se deja para subir, 4).
+// El tope real es el que antes llegue: LIMITE_MIN desde que arranca este guion o el del job menos la reserva (ver lib/tiempo.mjs).
 import { spawn, execFile } from 'node:child_process'
 import { mkdirSync, writeFileSync, readFileSync, existsSync, appendFileSync, statSync } from 'node:fs'
 import { join, resolve } from 'node:path'
@@ -14,6 +16,9 @@ import { limpiar } from './lib/limpiar.mjs'
 import { anotaciones } from './lib/anotaciones.mjs'
 import { estadoWda } from './preparar-wda.mjs'
 import { motivoExec } from './lib/motivo.mjs'
+import { inicioJob, plazoRecorrido, esIntel, umbralArranque } from './lib/tiempo.mjs'
+import { veredictoDe } from './lib/estados.mjs'
+import { crearPaso } from './lib/pasos.mjs'
 
 const env = process.env
 const cfg = {
@@ -27,7 +32,11 @@ const cfg = {
   derivedData: env.WDA_DERIVED ? resolve(env.WDA_DERIVED) : '',
   appiumHome: env.APPIUM_HOME ? resolve(env.APPIUM_HOME) : join(process.cwd(), '.appium'),
   appium: `http://127.0.0.1:${env.APPIUM_PUERTO || 4723}`,
-  limiteMs: Math.round(Number(env.LIMITE_MIN || 13) * 60_000),
+  limiteMs: Math.round(Number(env.LIMITE_MIN || 14) * 60_000),
+  topeJobMs: Math.round(Number(env.JOB_TOPE_MIN || 25) * 60_000),
+  reservaMs: Math.round(Number(env.RESERVA_MIN || 4) * 60_000),
+  simLento: env.SIM_LENTO ? env.SIM_LENTO === '1' : esIntel(env), // Mac Intel: simulador por software
+  umbralArranqueMs: 30_000,
   permitirSinHls: env.PERMITIR_SIN_HLS === '1', // solo para probar el guion fuera de macOS
   simulado: env.SIN_SIMULADOR === '1', // solo para probar el orquestador fuera de macOS (no graba ni hace capturas)
 }
@@ -38,6 +47,14 @@ const ipSslip = h => (/^(\d+)-(\d+)-(\d+)-(\d+)\.sslip\.io/.exec(h) || []).slice
 const hostSubida = String(env.CZ_SUBIDA_HOST_KEY || '').trim().split(/\s+/)[0]?.split(',')[0] || ''
 const SECRETOS = [cfg.usuario, cfg.clave, cfg.url, hostDe(cfg.url), ipSslip(hostDe(cfg.url)), hostSubida].filter(Boolean)
 const T0 = Date.now()
+const UMBRAL = umbralArranque(env)
+cfg.umbralArranqueMs = UMBRAL.ms
+const JOB = inicioJob(env)
+const PLAZO = plazoRecorrido({ t0: T0, limiteMs: cfg.limiteMs, inicioJobMs: JOB.ms, topeJobMs: cfg.topeJobMs, reservaMs: cfg.reservaMs })
+/** Lo que le queda al recorrido (ms) antes de su tope. */
+const restante = () => PLAZO.hasta - Date.now()
+/** Lo que se guarda para el último paso (errores y eventos de la app) y el cierre: ningún paso intermedio puede comérselo. */
+const RESERVA_FINAL_MS = 75_000
 const hora = () => `${Math.round((Date.now() - T0) / 1000)}s`
 const log = (...a) => console.log(`[${hora()}]`, ...a.map(x => (typeof x === 'string' ? limpiar(x, SECRETOS) : x)))
 
@@ -52,6 +69,12 @@ const R = {
   ejecucion: { sha: (env.GITHUB_SHA || '').slice(0, 7), rama: env.GITHUB_REF_NAME || null, run: env.GITHUB_RUN_ID || null, runner: env.ImageOS ? `${env.ImageOS} ${env.ImageVersion || ''}`.trim() : null },
   simulador: { udid: cfg.udid, dispositivo: cfg.dispositivo, ios: cfg.ios },
   pasos: [],
+  umbralArranque: { s: UMBRAL.ms / 1000, motivo: UMBRAL.motivo },
+  tiempo: {
+    simuladorLento: cfg.simLento,
+    topeRecorridoS: Math.round((PLAZO.hasta - T0) / 1000), por: PLAZO.por,
+    inicioJob: JOB.ms ? new Date(JOB.ms).toISOString() : null, fuenteInicioJob: JOB.fuente, topeJobMin: cfg.topeJobMs / 60000,
+  },
 }
 try { R.wda = JSON.parse(readFileSync(join(cfg.salida, 'wda.json'), 'utf8')) } catch { /* no se preparó (p. ej. fuera de macOS) */ }
 const guardar = () => {
@@ -63,26 +86,42 @@ const simctl = (args, timeout) => new Promise(res => execFile('xcrun', ['simctl'
 
 /** En qué estado ve simctl el simulador (Booted, Shutdown…): dice si alguien lo apagó o reinició. */
 async function estadoSimulador() {
-  const { e, stdout } = await simctl(['list', '-j', 'devices'], 20_000)
+  const { e, stdout } = await simctl(['list', '-j', 'devices'], 10_000)
   if (e) return `desconocido (simctl list: ${String(e.message).split('\n')[0].slice(0, 80)})`
   try { for (const l of Object.values(JSON.parse(stdout).devices)) for (const d of l) if (d.udid === cfg.udid) return d.state } catch { /* nada */ }
   return 'no aparece'
 }
 
+// Capturas. `simctl io screenshot` tarda 1-2 s… salvo con el simulador saturado: el 29-dic (Intel, video 1080p) se colgó 60 s cada vez
+// y cada captura costó ~90 s con el respaldo. Tras el primer cuelgue se pasa a la captura de WebDriver (que WDA resuelve en
+// segundos, o con CoreSimulator si él no puede) y ya no se vuelve a esperar a simctl.
 let nCaptura = 0
-let sesionActual = null // para el respaldo por WebDriver cuando simctl no contesta
-const PLAZO_CAPTURA_MS = 60_000
+let sesionActual = null // para la captura por WebDriver
+let simctlColgado = false
+const PLAZO_CAPTURA_MS = 25_000
+const PLAZO_CAPTURA_WD_MS = 45_000
 const captura = async nombre => {
   if (cfg.simulado) return
   const archivo = join(cfg.salida, 'capturas', `${String(++nCaptura).padStart(2, '0')}-${nombre.replace(/[^\w.-]+/g, '_')}.png`)
+  // Sin tiempo, la captura no vale lo que cuesta: queda apuntada y se sigue (el video de pantalla sigue grabando).
+  if (restante() < 45_000) { ;(R.capturasFallidas ??= []).push({ nombre, ms: Date.now() - T0, motivo: `omitida: quedan ${Math.round(restante() / 1000)} s de recorrido` }); return }
+  const porWebDriver = async () => { writeFileSync(archivo, Buffer.from(await sesionActual.captura(PLAZO_CAPTURA_WD_MS), 'base64')) }
+  if (simctlColgado && sesionActual) {
+    try { await porWebDriver(); return } catch (e) {
+      ;(R.capturasFallidas ??= []).push({ nombre, ms: Date.now() - T0, motivo: `WebDriver: ${limpiar(String(e?.message ?? e), SECRETOS).slice(0, 300)}`, via: 'webdriver' })
+      guardar(); return
+    }
+  }
   const { e, stderr } = await simctl(['io', cfg.udid, 'screenshot', '--type=png', archivo], PLAZO_CAPTURA_MS)
   if (!e) return
-  const fallo = { nombre, ms: Date.now() - T0, motivo: limpiar(motivoExec(e, stderr, PLAZO_CAPTURA_MS), SECRETOS), estadoSimulador: await estadoSimulador() }
+  const fallo = { nombre, ms: Date.now() - T0, motivo: limpiar(motivoExec(e, stderr, PLAZO_CAPTURA_MS), SECRETOS), via: 'simctl' }
+  if (e.killed || e.signal) { simctlColgado = true; fallo.cambio = 'simctl colgado: las siguientes capturas van por WebDriver' }
+  if (!(R.capturasFallidas || []).some(c => c.estadoSimulador)) fallo.estadoSimulador = await estadoSimulador()
   if (sesionActual) {
-    try { writeFileSync(archivo, Buffer.from(await sesionActual.captura(), 'base64')); fallo.respaldo = 'ok' } catch (e2) { fallo.respaldo = limpiar(String(e2?.message ?? e2), SECRETOS).slice(0, 200) }
+    try { await porWebDriver(); fallo.respaldo = 'ok' } catch (e2) { fallo.respaldo = limpiar(String(e2?.message ?? e2), SECRETOS).slice(0, 200) }
   }
   ;(R.capturasFallidas ??= []).push(fallo)
-  log(`captura falló: ${nombre}: ${fallo.motivo} · simulador ${fallo.estadoSimulador}${fallo.respaldo ? ` · respaldo WebDriver: ${fallo.respaldo}` : ''}`)
+  log(`captura falló: ${nombre}: ${fallo.motivo}${fallo.estadoSimulador ? ` · simulador ${fallo.estadoSimulador}` : ''}${fallo.respaldo ? ` · respaldo WebDriver: ${fallo.respaldo}` : ''}`)
   guardar()
 }
 
@@ -182,36 +221,20 @@ async function crearSesion() {
 
 // ───────────── pasos ─────────────
 class Abortar extends Error {}
-/** Un paso del recorrido. Con `critico`, si falla se corta el resto (no tiene sentido seguir sin haber entrado, por ejemplo). */
-async function paso(nombre, fn, { critico = false } = {}) {
-  const p = { n: R.pasos.length + 1, nombre, ok: false }
-  R.pasos.push(p); guardar()
-  const t = Date.now()
-  log(`▶ ${p.n}. ${nombre}`)
-  try {
-    p.detalle = await fn(); p.ok = true
-  } catch (e) {
-    p.error = limpiar(String(e?.message ?? e), SECRETOS).slice(0, 1500)
-    if (e?.detalle) p.detalle = e.detalle
-    log(`✖ ${p.n}. ${nombre}: ${p.error}`)
-    await captura(`fallo-${p.n}`).catch(() => {})
-  }
-  p.ms = Date.now() - t
-  if (p.ok) log(`✔ ${p.n}. ${nombre} (${Math.round(p.ms / 100) / 10}s)`)
-  guardar()
-  if (!p.ok && critico) throw new Abortar(`paso crítico fallido: ${nombre}`)
-  return p.ok
-}
+const esperarHasta = (promesa, ms) => Promise.race([promesa.then(() => true, () => true), new Promise(r => setTimeout(() => r(false), ms).unref())])
+const paso = crearPaso({ R, restante, reservaFinalMs: RESERVA_FINAL_MS, log, captura, guardar, sesion: () => sesionActual, limpiar: t => limpiar(t, SECRETOS), Abortar })
 
 // ───────────── resumen ─────────────
 function resumen() {
   const l = [`## iPhone simulado — ${R.veredicto}`, '', `${R.simulador.dispositivo || 'iPhone'} · iOS ${R.simulador.ios || '?'} · ${R.ejecucion.runner || 'runner'} · commit ${R.ejecucion.sha || '?'}`, '']
   if (R.wda || R.sesion) l.push(`WebDriverAgent: ${R.wda ? `${R.wda.estado}${R.wda.ms != null ? ` (${Math.round(R.wda.ms / 1000)} s)` : ''}${R.wda.motivo ? ` — ${R.wda.motivo}` : ''}` : '—'} · sesión de Appium: ${R.sesion?.ms != null ? `${Math.round(R.sesion.ms / 1000)} s` : '—'}${R.sesion?.intentos?.length > 1 ? ` (${R.sesion.intentos.length} intentos)` : ''}${R.sesion?.wdaPrecompilado ? ', con WDA precompilado' : ''}`, '')
   if (R.navegador) l.push(`Safari: ${R.navegador.ua.replace(/^Mozilla\/5.0 /, '')} · HLS nativo: \`${R.navegador.hlsNativo || 'no'}\``, '')
+  l.push(`Tope del recorrido: ${R.tiempo.topeRecorridoS} s (${R.tiempo.por}) · umbral de arranque: ${R.umbralArranque.s} s (${R.umbralArranque.motivo})`, '')
+  const icono = { ok: '✅', fallo: '❌', no_verificable: '❔ no verificable en este simulador:', saltado: '⏭️ saltado:' }
   l.push('| # | Paso | Resultado | Tiempo |', '|---|---|---|---|')
-  for (const p of R.pasos) l.push(`| ${p.n} | ${p.nombre} | ${p.ok ? '✅' : '❌ ' + (p.error || '').replace(/\|/g, '/').slice(0, 220)} | ${p.ms != null ? Math.round(p.ms / 100) / 10 + ' s' : '—'} |`)
+  for (const p of R.pasos) l.push(`| ${p.n} | ${p.nombre} | ${p.ok ? '✅' : `${icono[p.estado] || '❌'} ${(p.error || '').replace(/\|/g, '/').slice(0, 220)}`} | ${p.ms != null ? Math.round(p.ms / 100) / 10 + ' s' : '—'} |`)
   const v = R.pasos.find(p => /^Ver:/.test(p.nombre))?.detalle
-  if (v) l.push('', `Arranque: primer avance a los **${v.primerAvanceMs ?? '—'} ms**, 5 s de video a los **${v.cincoSegundosMs ?? '—'} ms** · audio: ${v.audio ? 'sí' : 'no'}${v.audioVerificable ? '' : ' (no verificable)'} · formato ${v.final?.formato ?? '?'} ${v.final?.ancho ?? '?'}×${v.final?.alto ?? '?'} · fuente ${v.fuente ? (v.fuente.web ? 'web' : 'torrent') + ' ' + (v.fuente.proveedor || '') : '?'}`)
+  if (v) l.push('', `Arranque (medido en ${v.medida ?? 'sondeo'}): primer avance a los **${v.primerAvanceMs ?? '—'} ms**, 5 s de video a los **${v.cincoSegundosMs ?? '—'} ms** (umbral ${R.umbralArranque.s} s) · audio: ${v.audio ? 'sí' : 'no'}${v.audioVerificable ? '' : ' (no verificable)'} · formato ${v.final?.formato ?? '?'} ${v.final?.ancho ?? '?'}×${v.final?.alto ?? '?'} · fuente ${v.fuente ? (v.fuente.web ? 'web' : 'torrent') + ' ' + (v.fuente.proveedor || '') : '?'}`)
   if (R.error) l.push('', `**Error general:** ${R.error}`)
   return limpiar(l.join('\n'), SECRETOS) + '\n'
 }
@@ -221,7 +244,8 @@ let terminando = false
 async function terminar(codigo) {
   if (terminando) return; terminando = true
   R.fin = new Date().toISOString(); R.duracionS = Math.round((Date.now() - T0) / 1000)
-  if (R.veredicto === 'EN CURSO') R.veredicto = !R.error && R.pasos.length && R.pasos.every(p => p.ok) ? 'OK' : 'FALLO'
+  for (const p of R.pasos) if (p.estado === 'en curso') { p.estado = 'fallo'; p.error ??= 'sin terminar (tope del recorrido)' }
+  if (R.veredicto === 'EN CURSO') R.veredicto = veredictoDe(R)
   await pararVideo().catch(() => {})
   if (existsSync(join(cfg.salida, 'video.mp4'))) R.videoBytes = statSync(join(cfg.salida, 'video.mp4')).size
   await pararAppium().catch(() => {})
@@ -230,7 +254,7 @@ async function terminar(codigo) {
     if (existsSync(rutaAppiumLog)) {
       const t = limpiar(readFileSync(rutaAppiumLog, 'utf8'), SECRETOS)
       writeFileSync(rutaAppiumLog, t)
-      if (R.veredicto !== 'OK') R.appiumCola = t.split('\n').slice(-60)
+      if (R.veredicto !== 'OK') R.appiumCola = t.split('\n').slice(-80)
     }
   } catch { /* nada */ }
   guardar()
@@ -240,7 +264,8 @@ async function terminar(codigo) {
   // Lo único que se puede leer sin iniciar sesión en GitHub (API pública de anotaciones): veredicto, pasos, video y error.
   if (env.GITHUB_ACTIONS === 'true' || env.ANOTAR === '1') { try { for (const a of anotaciones(R, SECRETOS)) console.log(a) } catch (e) { console.log(`::warning::no pude escribir las anotaciones: ${String(e?.message ?? e).slice(0, 200)}`) } }
   log(`veredicto: ${R.veredicto}`)
-  process.exit(codigo ?? (R.veredicto === 'OK' ? 0 : 1))
+  // PARCIAL sale con 0: la app no falló en nada que se pudiera comprobar (la anotación lo dice como aviso).
+  process.exit(codigo ?? (R.veredicto === 'OK' || R.veredicto === 'PARCIAL' ? 0 : 1))
 }
 for (const sg of ['SIGTERM', 'SIGINT']) process.on(sg, () => { R.error = `cortado por ${sg}`; R.veredicto = 'CORTADO'; terminar(143) })
 process.on('uncaughtException', e => { R.error = limpiar(String(e?.stack || e), SECRETOS).slice(0, 800); terminar(1) })
@@ -249,10 +274,11 @@ process.on('unhandledRejection', e => { R.error = limpiar(String(e?.stack || e),
 async function main() {
   if (!cfg.url) throw new Error('falta CZPLAY_URL')
   let sesion = null
-  const ctx = { cfg, R, paso, captura, guardar, s: null }
+  const ctx = { cfg, R, paso, captura, guardar, log, s: null }
+  log(`tope del recorrido: ${R.tiempo.topeRecorridoS} s (${PLAZO.por}; inicio del job ${JOB.fuente || 'desconocido'}) · umbral de arranque ${UMBRAL.ms / 1000} s (${UMBRAL.motivo})${cfg.simLento ? ' · simulador lento (Intel)' : ''}`)
   try {
     // Arranca el tope interno: acaba con gracia (video cerrado, JSON escrito) antes de que el runner mate el paso.
-    const tope = new Promise((_, rej) => setTimeout(() => rej(new Abortar(`tope de ${Math.round(cfg.limiteMs / 60000)} min agotado`)), cfg.limiteMs).unref())
+    const tope = new Promise((_, rej) => setTimeout(() => rej(new Abortar(`tope del recorrido agotado (${R.tiempo.topeRecorridoS} s, ${PLAZO.por})`)), Math.max(0, restante())).unref())
     const trabajo = (async () => {
       await paso('arrancar Appium y abrir Safari en el simulador', async () => {
         await arrancarAppium()
@@ -273,11 +299,16 @@ async function main() {
     if (e instanceof Abortar && /tope/.test(e.message)) R.veredicto = 'TIEMPO'
   } finally {
     if (ctx.s) {
-      try { if (!R.consolaSafari) R.consolaSafari = await leerConsola(ctx.s) } catch { /* nada */ }
-      try { await cierre(ctx) } catch { /* nada */ }
-      await captura('final').catch(() => {})
+      // El cierre también tiene tope: lo que no quepa en ~70 s se deja (el JSON, el video y las anotaciones importan más).
+      const s = ctx.s; s.corte = null
+      const cerrar = (async () => {
+        try { if (!R.consolaSafari) R.consolaSafari = await leerConsola(s) } catch { /* nada */ }
+        try { await cierre(ctx) } catch { /* nada */ }
+        await captura('final').catch(() => {})
+      })()
+      if (!(await esperarHasta(cerrar, 70_000))) log('el cierre de la sesión no terminó en 70 s: sigo sin él')
       sesionActual = null
-      await ctx.s.cerrar().catch(() => {})
+      await esperarHasta(s.cerrar(), 20_000)
     }
   }
   await terminar()
