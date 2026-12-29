@@ -13,8 +13,10 @@ pasos de puesta en marcha en [`para-johan/PASOS.md`](para-johan/PASOS.md).
 
 ## Qué hace una corrida
 
-1. Elige un iPhone del simulador (iOS más nuevo de la imagen del runner; iPhone 16 o 15 si hay) y lo arranca.
-2. Arranca Appium (driver XCUITest) y abre **Safari** en ese iPhone.
+1. Elige un iPhone del simulador (iOS más nuevo de la imagen del runner; iPhone 16 o 15 si hay) y lo arranca. **Mientras arranca**,
+   compila WebDriverAgent si la caché no lo trae (`scripts/preparar-wda.mjs`, `xcodebuild build-for-testing` a `.wda`).
+2. Arranca Appium (driver XCUITest) y abre **Safari** en ese iPhone. Con WDA ya compilado usa `appium:usePrebuiltWDA` (solo
+   `test-without-building`, ~1 min); si eso falla, reintenta una vez dejando que Appium compile. Crear la sesión tiene 15 min de plazo.
 3. Recorrido contra producción, con la cuenta de prueba:
    1. abre la PWA (`/?standalone=1`) y comprueba que ese Safari reproduce HLS nativo;
    2. entra con usuario y contraseña (los secretos);
@@ -31,6 +33,11 @@ pasos de puesta en marcha en [`para-johan/PASOS.md`](para-johan/PASOS.md).
 - **Servidor de CZ Play**: `/opt/iphone-pruebas/resultados/<AAAAMMDD-HHMM>-<sha>/` (hora de Caracas). Se suben solos por SFTP con
   una llave que solo puede escribir ahí. Se borran a los 14 días. No hay que bajar nada de GitHub.
 - **Resumen** en la propia corrida (pestaña *Summary*): tabla de pasos y tiempos de arranque.
+- **Anotaciones** de la corrida (como mucho 8): veredicto, pasos con su tiempo, arranque y estado del `<video>` (readyState,
+  networkState, error, currentTime, audio), el error exacto si falló, capturas fallidas, el final útil del registro de Appium,
+  cómo quedó WebDriverAgent y la carpeta subida. **Se leen sin iniciar sesión** (el repo es público):
+  `GET https://api.github.com/repos/<dueño>/iphone-pruebas/commits/<sha>/check-runs` → `id` → `GET …/check-runs/<id>/annotations`.
+  Pasan por el filtro de secretos y se tapan las URL que no sean de la propia máquina.
 - **Artefacto** de GitHub (3 días): SOLO si falló la subida al servidor, y solo `resultado.json` y `resumen.md` (sin capturas ni
   video). El repo es público, así que cualquiera con cuenta de GitHub podría bajarlo: no lleva credenciales ni registros, y todo lo que
   se escribe pasa por un filtro que tapa la cuenta de prueba.
@@ -65,12 +72,14 @@ Campos útiles de `resultado.json`: `pasos[].ok/error/detalle`, `pasos[n].detall
 ```
 para-johan/iphone.yml   el workflow (se pega a mano en .github/workflows/: el servidor no puede publicar ahí)
 para-johan/PASOS.md     pasos de Johan
-scripts/elegir-simulador.mjs   elige/crea/arranca el iPhone y exporta UDID, DEVICE_NAME, IOS_VERSION
+scripts/elegir-simulador.mjs   elige/crea/arranca el iPhone y exporta UDID, DEVICE_NAME, IOS_VERSION (y en paralelo, preparar-wda)
+scripts/preparar-wda.mjs       compila WebDriverAgent a la caché (.wda) si no está, como lo haría el driver
 scripts/correr.mjs             orquesta Appium + video + recorrido y escribe los resultados
 scripts/lib/recorrido.mjs      el recorrido (pasos)
 scripts/lib/pagina.mjs         funciones que corren DENTRO de la página
 scripts/lib/webdriver.mjs      cliente W3C mínimo (sin dependencias)
 scripts/lib/limpiar.mjs        quita secretos de lo que se guarda
+scripts/lib/anotaciones.mjs    las anotaciones públicas de la corrida (::notice/::error)
 scripts/subir-resultados.sh    sube la carpeta por SFTP con la llave dedicada
 pruebas/*.test.mjs             pruebas del propio repo (npm test), sin macOS
 pruebas/dev/                   herramientas para probar el guion en Linux (app falsa + «Appium» falso con Playwright)

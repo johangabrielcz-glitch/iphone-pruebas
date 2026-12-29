@@ -29,7 +29,7 @@ un secreto: no la pegues en chats ni en archivos del repo.
 ## 3. Primera corrida
 
 1. Repo → **Actions → iPhone (Safari en simulador) → Run workflow** (rama `main`).
-2. La primera vez tarda más (**unos 15-18 min**: compila WebDriverAgent). Las siguientes, **8-12 min** con caché. El tope es 25 min.
+2. La primera vez tarda más (**unos 15-18 min**: compila WebDriverAgent). Las siguientes, **10-14 min** con caché. El tope es 35 min.
 3. Al terminar, el resumen sale en la propia corrida (pestaña *Summary*) y los archivos (video, capturas, JSON) aparecen solos en el
    servidor: dile a JANNIS «mira la corrida del iPhone» y los lee de ahí. No hace falta bajar nada de GitHub.
 
