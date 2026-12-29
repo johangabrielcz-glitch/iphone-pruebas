@@ -1,0 +1,134 @@
+# Pegar en GitHub como  .github/workflows/iphone.yml  (en la rama main). Ver para-johan/PASOS.md.
+#
+# Qué hace: en un Mac gratuito de GitHub arranca un iPhone del simulador de Xcode, abre Safari (el de verdad, con el reproductor HLS
+# nativo de iOS) y recorre la PWA de CZ Play en producción: entrar → abrir una película → Ver → el video avanza con audio →
+# girar a horizontal → Volver → Ver otra. Graba el video de la pantalla y deja capturas y un JSON con los tiempos.
+# Los resultados se suben solos al servidor de CZ Play (no hay que bajar nada de GitHub); el artefacto es solo respaldo.
+#
+# Cómo se dispara: empujando cualquier rama que NO sea main (el servidor publica las ramas como cz/…), o a mano desde
+# la pestaña Actions → «iPhone (Safari en simulador)» → Run workflow.
+
+name: iPhone (Safari en simulador)
+
+on:
+  push:
+    branches-ignore:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Una corrida a la vez: los Mac gratuitos son pocos y la cuenta de prueba solo tiene 2 pantallas.
+concurrency:
+  group: iphone-simulador
+  cancel-in-progress: false
+
+env:
+  XCUITEST_VERSION: '13.17.2'              # driver de Appium para iOS (el mismo con el que se comprobaron las capacidades)
+  APPIUM_HOME: ${{ github.workspace }}/.appium
+  WDA_DERIVED: ${{ github.workspace }}/.wda
+  NO_COLOR: '1'
+
+jobs:
+  iphone:
+    name: Safari en iPhone simulado
+    # macos-latest = Mac gratuito estándar. Si GitHub cambia de imagen y algo se rompe, se fija en
+    # Settings → Secrets and variables → Actions → Variables → RUNNER_MACOS (p. ej. macos-15) sin tocar este archivo.
+    runs-on: ${{ vars.RUNNER_MACOS || 'macos-latest' }}
+    timeout-minutes: 25
+    steps:
+      - name: Código
+        uses: actions/checkout@v5
+
+      - name: Nombre de esta corrida
+        run: |
+          NOMBRE="$(TZ=America/Caracas date +%Y%m%d-%H%M)-${GITHUB_SHA::7}"
+          echo "NOMBRE=$NOMBRE" >> "$GITHUB_ENV"
+          echo "SALIDA=$GITHUB_WORKSPACE/salida/$NOMBRE" >> "$GITHUB_ENV"
+          mkdir -p "$GITHUB_WORKSPACE/salida/$NOMBRE"
+
+      - name: Node
+        uses: actions/setup-node@v5
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Dependencias (Appium)
+        run: npm ci --no-audit --no-fund
+
+      - name: Versión de Xcode
+        id: xcode
+        run: |
+          xcodebuild -version
+          echo "v=$(xcodebuild -version | tr -c 'A-Za-z0-9.\n' '_' | tr '\n' '-')" >> "$GITHUB_OUTPUT"
+          xcrun simctl list runtimes available
+
+      - name: Caché del driver XCUITest
+        id: cache-appium
+        uses: actions/cache@v4
+        with:
+          path: .appium
+          key: appium-${{ runner.os }}-${{ runner.arch }}-${{ env.XCUITEST_VERSION }}-${{ hashFiles('package-lock.json') }}
+
+      - name: Instalar el driver XCUITest
+        run: |
+          INSTALADOS="$(npx appium driver list --installed 2>&1 || true)"
+          if grep -q "xcuitest@${XCUITEST_VERSION}" <<< "$INSTALADOS"; then
+            echo "Driver ya instalado (caché)."
+          else
+            npx appium driver install --source=npm "appium-xcuitest-driver@${XCUITEST_VERSION}"
+          fi
+
+      - name: Caché de WebDriverAgent (compilarlo tarda varios minutos)
+        id: cache-wda
+        uses: actions/cache/restore@v4
+        with:
+          path: .wda
+          key: wda-${{ runner.os }}-${{ runner.arch }}-${{ steps.xcode.outputs.v }}-${{ env.XCUITEST_VERSION }}-v1
+
+      - name: Elegir y arrancar el iPhone del simulador
+        run: node scripts/elegir-simulador.mjs
+
+      - name: Recorrido en Safari
+        timeout-minutes: 16
+        env:
+          CZPLAY_USUARIO: ${{ secrets.CZPLAY_USUARIO }}
+          CZPLAY_CLAVE: ${{ secrets.CZPLAY_CLAVE }}
+          CZPLAY_URL: ${{ vars.CZPLAY_URL }}   # opcional: por defecto sale del servidor de la llave de subida
+          CZ_SUBIDA_HOST_KEY: ${{ secrets.CZ_SUBIDA_HOST_KEY }}
+        run: |
+          if [ -z "${CZPLAY_URL:-}" ]; then
+            HOST="$(printf '%s' "$CZ_SUBIDA_HOST_KEY" | awk 'NR==1 {print $1}' | cut -d, -f1)"
+            [ -n "$HOST" ] || { echo "::error::Falta el secreto CZ_SUBIDA_HOST_KEY (de ahí sale la dirección de CZ Play)"; exit 1; }
+            export CZPLAY_URL="https://${HOST//./-}.sslip.io"
+          fi
+          echo "::add-mask::$CZPLAY_URL"
+          node scripts/correr.mjs
+
+      - name: Guardar la caché de WebDriverAgent
+        if: always() && steps.cache-wda.outputs.cache-hit != 'true' && hashFiles('.wda/Build/Products/**/WebDriverAgentRunner-Runner') != ''
+        uses: actions/cache/save@v4
+        with:
+          path: .wda
+          key: wda-${{ runner.os }}-${{ runner.arch }}-${{ steps.xcode.outputs.v }}-${{ env.XCUITEST_VERSION }}-v1
+
+      - name: Subir los resultados al servidor de CZ Play
+        id: subir
+        if: always()
+        env:
+          CZ_SUBIDA_LLAVE: ${{ secrets.CZ_SUBIDA_LLAVE }}
+          CZ_SUBIDA_HOST_KEY: ${{ secrets.CZ_SUBIDA_HOST_KEY }}
+        run: bash scripts/subir-resultados.sh "$SALIDA"
+
+      # Respaldo SOLO si falló la subida al servidor, y sin capturas ni video: el repositorio es público y sus artefactos también.
+      - name: Artefacto de respaldo (solo si falló la subida; 3 días)
+        if: always() && steps.subir.outcome == 'failure'
+        uses: actions/upload-artifact@v4
+        with:
+          name: iphone-${{ env.NOMBRE }}
+          path: |
+            salida/${{ env.NOMBRE }}/resultado.json
+            salida/${{ env.NOMBRE }}/resumen.md
+          retention-days: 3
+          if-no-files-found: warn

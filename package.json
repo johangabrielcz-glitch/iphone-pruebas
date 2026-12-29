@@ -1,0 +1,18 @@
+{
+  "name": "iphone-pruebas",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Pruebas de la PWA de CZ Play en el simulador de iPhone (Safari real) con macOS de GitHub Actions",
+  "type": "module",
+  "engines": {
+    "node": "^22.22.2 || ^24.15.0"
+  },
+  "scripts": {
+    "prueba": "node --test \"pruebas/*.test.mjs\"",
+    "sintaxis": "node --check scripts/correr.mjs && node --check scripts/elegir-simulador.mjs && node --check scripts/lib/recorrido.mjs && node --check scripts/lib/pagina.mjs && node --check scripts/lib/webdriver.mjs && node --check scripts/lib/limpiar.mjs && bash -n scripts/subir-resultados.sh",
+    "test": "node --test \"pruebas/*.test.mjs\""
+  },
+  "dependencies": {
+    "appium": "4.2.0"
+  }
+}

@@ -1,0 +1,50 @@
+# Pasos para dejar la prueba del iPhone funcionando (Johan)
+
+Son 3 cosas, unos 10 minutos. Los valores de los secretos te los pasa JANNIS (no están en este repositorio porque es público).
+
+## 1. Pegar el workflow
+
+GitHub no deja que el servidor publique en `.github/workflows/`, así que va a mano:
+
+1. En GitHub, abre el repo `iphone-pruebas`, rama **`main`** → **Add file → Create new file**.
+2. En el nombre escribe exactamente: `.github/workflows/iphone.yml` (al escribir las `/` se crean las carpetas).
+3. Abre en otra pestaña el archivo `para-johan/iphone.yml` (de la rama que te diga JANNIS; sale `cz/…primera-version…`), pulsa **Raw**,
+   selecciona todo y cópialo. Pégalo en el archivo nuevo.
+4. **Commit changes** (directo a `main`).
+
+## 2. Crear los 4 secretos
+
+Repo → **Settings → Secrets and variables → Actions → New repository secret**. Uno por uno, con estos nombres EXACTOS:
+
+| Nombre | De dónde sale el valor |
+|---|---|
+| `CZPLAY_USUARIO` | El usuario de la cuenta de prueba de CZ Play (te lo da JANNIS al crearla) |
+| `CZPLAY_CLAVE` | Su contraseña (te la da JANNIS al crearla; se muestra una sola vez) |
+| `CZ_SUBIDA_LLAVE` | La llave privada de subida: JANNIS te manda el archivo `llave-subida`. Ábrelo y pega **todo su contenido**, con las líneas `-----BEGIN…` y `-----END…` |
+| `CZ_SUBIDA_HOST_KEY` | Una sola línea que te pasa JANNIS (empieza por la dirección del servidor y sigue con `ssh-ed25519 AAAA…`). Pégala tal cual |
+
+La llave de subida solo puede escribir en una carpeta del servidor de CZ Play (sin shell, sin leer nada más). Aun así, trátala como
+un secreto: no la pegues en chats ni en archivos del repo.
+
+## 3. Primera corrida
+
+1. Repo → **Actions → iPhone (Safari en simulador) → Run workflow** (rama `main`).
+2. La primera vez tarda más (**unos 15-18 min**: compila WebDriverAgent). Las siguientes, **8-12 min** con caché. El tope es 25 min.
+3. Al terminar, el resumen sale en la propia corrida (pestaña *Summary*) y los archivos (video, capturas, JSON) aparecen solos en el
+   servidor: dile a JANNIS «mira la corrida del iPhone» y los lee de ahí. No hace falta bajar nada de GitHub.
+
+A partir de ahí, cada rama que JANNIS empuje (que no sea `main`) dispara la prueba sola.
+
+## Si algo no sale
+
+- **Falla al arrancar el simulador o Appium** (suele ser un cambio de la imagen de Mac de GitHub): en *Settings → Secrets and variables →
+  Actions → Variables* crea `RUNNER_MACOS` con el valor `macos-15` (o `macos-14`) y vuelve a lanzar. No hay que tocar el workflow.
+- **Dice que el usuario o la contraseña no entran**: revisa `CZPLAY_USUARIO` / `CZPLAY_CLAVE` (sin espacios al final) o dile a JANNIS
+  que mire si la cuenta de prueba sigue activa.
+- **No sube al servidor**: la corrida lo avisa en rojo; el artefacto de GitHub (3 días, solo resultado.json y resumen.md) queda de respaldo en la propia corrida.
+
+## Ojo
+
+- El repo es público: **no des acceso de escritura a nadie** que no sea de confianza (quien pueda empujar una rama puede hacer que el
+  workflow muestre los secretos).
+- Los Mac de GitHub son gratis en repos públicos, pero hay un tope de corridas simultáneas: el workflow ya corre de una en una.
