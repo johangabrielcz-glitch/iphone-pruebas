@@ -15,8 +15,12 @@ pasos de puesta en marcha en [`para-johan/PASOS.md`](para-johan/PASOS.md).
 
 1. Elige un iPhone del simulador (iOS más nuevo de la imagen del runner; iPhone 16 o 15 si hay) y lo arranca. **Mientras arranca**,
    compila WebDriverAgent si la caché no lo trae (`scripts/preparar-wda.mjs`, `xcodebuild build-for-testing` a `.wda`).
-2. Arranca Appium (driver XCUITest) y abre **Safari** en ese iPhone. Con WDA ya compilado usa `appium:usePrebuiltWDA` (solo
-   `test-without-building`, ~1 min); si eso falla, reintenta una vez dejando que Appium compile. Crear la sesión tiene 15 min de plazo.
+2. Con WDA ya compilado, **lo lanza el propio guion** (`scripts/lib/lanzar-wda.mjs`: el mismo `xcodebuild test-without-building`
+   que usaría Appium, viendo su salida línea a línea) y espera a que conteste `/status` en el 8100. Si XCTest se rinde («Failed to
+   initialize for UI testing … AX loaded notification», como en el Mac Intel del 29-dic) lo mata y relanza al momento (3 intentos;
+   7 min por intento en Intel y 4 en Apple Silicon, con una prórroga si xcodebuild sigue sacando salida). Después arranca Appium y
+   abre **Safari** con `appium:webDriverAgentUrl`: Appium solo se conecta. Sin WDA compilado, Appium lo compila él (plazo 15 min).
+   `WDA_LANZAR=0` vuelve al modo de antes (Appium lanza WDA con `usePrebuiltWDA`).
 3. Recorrido contra producción, con la cuenta de prueba:
    1. abre la PWA (`/?standalone=1`) y comprueba que ese Safari reproduce HLS nativo;
    2. entra con usuario y contraseña (los secretos);
@@ -92,6 +96,7 @@ para-johan/iphone.yml   el workflow (se pega a mano en .github/workflows/: el se
 para-johan/PASOS.md     pasos de Johan
 scripts/elegir-simulador.mjs   elige/crea/arranca el iPhone y exporta UDID, DEVICE_NAME, IOS_VERSION (y en paralelo, preparar-wda)
 scripts/preparar-wda.mjs       compila WebDriverAgent a la caché (.wda) si no está, como lo haría el driver
+scripts/lib/lanzar-wda.mjs     lanza el WDA compilado y espera al 8100, relanzando si XCTest se rinde (registro en privado/xcodebuild-wda-test.log)
 scripts/correr.mjs             orquesta Appium + video + recorrido y escribe los resultados
 scripts/lib/recorrido.mjs      el recorrido (pasos)
 scripts/lib/pagina.mjs         funciones que corren DENTRO de la página

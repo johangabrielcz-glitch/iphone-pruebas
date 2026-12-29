@@ -7,9 +7,12 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, chmodSync, existsSync } from 'node:fs'
+import { rmSync, mkdtempSync, mkdirSync, writeFileSync, readFileSync, chmodSync, existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
+
+const temporales = []
+test.after(() => { for (const d of temporales) rmSync(d, { recursive: true, force: true }) })
 
 const SCRIPT = new URL('../scripts/subir-resultados.sh', import.meta.url).pathname
 const BASH = process.env.BASH_PRUEBA || 'bash'
@@ -17,6 +20,7 @@ const NOMBRE = '20261229-1547-3fad484'
 
 function preparar({ sftpFalla = false } = {}) {
   const d = mkdtempSync(join(tmpdir(), 'subir-'))
+  temporales.push(d)
   const bin = join(d, 'bin'); mkdirSync(bin)
   const res = join(d, 'salida', NOMBRE); mkdirSync(join(res, 'capturas'), { recursive: true })
   writeFileSync(join(res, 'resultado.json'), '{"veredicto":"FALLO"}'); writeFileSync(join(res, 'capturas', '01-x.png'), 'png')

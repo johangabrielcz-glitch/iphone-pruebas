@@ -1,13 +1,17 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, mkdirSync, writeFileSync, chmodSync, existsSync } from 'node:fs'
+import { rmSync, mkdtempSync, mkdirSync, writeFileSync, chmodSync, existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { estadoWda, argsCompilar, prepararWda, erroresXcode, compararVersion, rutasWda, anotacionWda } from '../scripts/preparar-wda.mjs'
 
+const temporales = []
+test.after(() => { for (const d of temporales) rmSync(d, { recursive: true, force: true }) })
+
 /** Un APPIUM_HOME con el driver y su WDA (como lo deja `appium driver install`), y una carpeta de caché vacía. */
 function entorno() {
   const d = mkdtempSync(join(tmpdir(), 'wda-'))
+  temporales.push(d)
   const appiumHome = join(d, '.appium'), derived = join(d, '.wda')
   mkdirSync(join(appiumHome, 'node_modules', 'appium-xcuitest-driver', 'node_modules', 'appium-webdriveragent', 'WebDriverAgent.xcodeproj'), { recursive: true })
   return { d, appiumHome, derived }
