@@ -28,8 +28,14 @@ un secreto: no la pegues en chats ni en archivos del repo.
 
 ## 3. Primera corrida
 
-1. Repo → **Actions → iPhone (Safari en simulador) → Run workflow** (rama `main`).
-2. La primera vez tarda más (**unos 15-18 min**: compila WebDriverAgent). Las siguientes, **8-12 min** con caché. El tope es 25 min.
+1. Repo → **Actions → iPhone (Safari en simulador) → Run workflow** (rama `main`). Tiene que ser a mano y en `main`: empujar a `main`
+   no la dispara, y la caché de WebDriverAgent que se guarda en `main` es la única que ven las demás ramas (la que se guarda en una
+   rama `cz/…` solo la ve esa rama: por eso la corrida de `giro-robusto` volvió a compilarlo, 749 s).
+2. La primera vez tarda más (compila WebDriverAgent: **unos 15-18 min** en Apple Silicon; en Mac Intel compilarlo solo tardó 13 min).
+   Las siguientes, con caché: **12-15 min** en Apple Silicon y **unos 20** en Intel. El tope es 40 min (con el workflow de
+   `para-johan/iphone.yml`); el recorrido acaba solo antes del tope, con veredicto, aunque tenga que saltarse pasos.
+   Veredicto: **OK**, **PARCIAL** (nada falló pero algo no se pudo comprobar en el simulador, p. ej. el giro en un Mac Intel; sale en
+   verde con aviso) o **FALLO**.
 3. Al terminar, el resumen sale en la propia corrida (pestaña *Summary*) y los archivos (video, capturas, JSON) aparecen solos en el
    servidor: dile a JANNIS «mira la corrida del iPhone» y los lee de ahí. No hace falta bajar nada de GitHub.
 

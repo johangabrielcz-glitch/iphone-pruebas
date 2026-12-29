@@ -181,3 +181,56 @@ export function cerrarTodo(cerrarSesion) {
   if (cerrarSesion) { try { ctl.cerrarSesion() } catch (e) { /* nada */ } }
   return true
 }
+
+/**
+ * Mide el arranque DESDE LA PÁGINA: apunta (reloj de la página) cuándo el <video> pasa de 0,5 s y de 5 s. Sondear por WebDriver no
+ * basta en un simulador lento: el 29-dic (Intel) cada lectura tardó 5-10 s y el primer avance solo se pudo acotar a «antes de 29 s».
+ * Los eventos de <video> no burbujean, pero un oyente en fase de captura en `document` los ve igual.
+ */
+export function marcarArranque() {
+  window.__arranque = { t0: performance.now(), toque: null, primer: null, cinco: null }
+  if (!window.__arranqueOido) {
+    window.__arranqueOido = true
+    // El reloj empieza en el toque de «Ver» (el táctil de Appium llega como touchstart; el de JavaScript, como click).
+    const toque = () => { const x = window.__arranque; if (x && x.toque == null) x.toque = performance.now() }
+    document.addEventListener('touchstart', toque, true)
+    document.addEventListener('click', toque, true)
+    document.addEventListener('timeupdate', e => {
+      const x = window.__arranque, v = e.target
+      if (!x || !v || typeof v.currentTime !== 'number') return
+      if (x.primer == null && v.currentTime > 0.5) x.primer = performance.now()
+      if (x.cinco == null && v.currentTime >= 5) x.cinco = performance.now()
+    }, true)
+  }
+  return true
+}
+/** Milisegundos desde el toque (o desde marcarArranque si el toque no se vio) hasta 0,5 s y 5 s de video. */
+export function leerArranque() {
+  const a = window.__arranque
+  if (!a) return null
+  const base = a.toque != null ? a.toque : a.t0
+  const d = t => (t == null ? null : Math.round(t - base))
+  return { primer: d(a.primer), cinco: d(a.cinco), desde: a.toque != null ? 'toque' : 'marca' }
+}
+
+/** Pausa el <video> (para girar sin que el simulador esté decodificando 1080p). Devuelve currentTime. */
+export function pausarVideo() {
+  const v = document.querySelector('video')
+  if (!v) return null
+  v.pause()
+  return +(v.currentTime || 0).toFixed(2)
+}
+
+/** Reanuda el <video>: el resultado de play() queda en window.__reanudar (ok o el nombre del error, p. ej. NotAllowedError). */
+export function reanudarVideo() {
+  const v = document.querySelector('video')
+  if (!v) return 'sin video'
+  window.__reanudar = 'pendiente'
+  try {
+    const p = v.play()
+    if (p && p.then) p.then(() => { window.__reanudar = 'ok' }, e => { window.__reanudar = (e && e.name) || 'error' })
+    else window.__reanudar = 'ok'
+  } catch (e) { window.__reanudar = (e && e.name) || 'error' }
+  return true
+}
+export function resultadoReanudar() { return window.__reanudar || null }

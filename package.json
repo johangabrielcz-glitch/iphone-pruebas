@@ -9,7 +9,7 @@
   },
   "scripts": {
     "prueba": "node --test \"pruebas/*.test.mjs\"",
-    "sintaxis": "node --check scripts/correr.mjs && node --check scripts/elegir-simulador.mjs && node --check scripts/lib/recorrido.mjs && node --check scripts/lib/pagina.mjs && node --check scripts/lib/webdriver.mjs && node --check scripts/lib/limpiar.mjs && bash -n scripts/subir-resultados.sh",
+    "sintaxis": "node --check scripts/correr.mjs && node --check scripts/elegir-simulador.mjs && node --check scripts/preparar-wda.mjs && node --check scripts/lib/anotaciones.mjs && node --check scripts/lib/motivo.mjs && node --check scripts/lib/recorrido.mjs && node --check scripts/lib/pagina.mjs && node --check scripts/lib/webdriver.mjs && node --check scripts/lib/limpiar.mjs && node --check scripts/lib/giro.mjs && node --check scripts/lib/tiempo.mjs && node --check scripts/lib/pasos.mjs && node --check scripts/lib/estados.mjs && node --check scripts/lib/lanzar-wda.mjs && node --check pruebas/dev/falso-xcodebuild-wda.mjs && node --check pruebas/dev/appium-minimo.mjs && bash -n scripts/subir-resultados.sh",
     "test": "node --test \"pruebas/*.test.mjs\""
   },
   "dependencies": {

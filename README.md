@@ -13,24 +13,51 @@ pasos de puesta en marcha en [`para-johan/PASOS.md`](para-johan/PASOS.md).
 
 ## Qué hace una corrida
 
-1. Elige un iPhone del simulador (iOS más nuevo de la imagen del runner; iPhone 16 o 15 si hay) y lo arranca.
-2. Arranca Appium (driver XCUITest) y abre **Safari** en ese iPhone.
+1. Elige un iPhone del simulador (iOS más nuevo de la imagen del runner; iPhone 16 o 15 si hay) y lo arranca. **Mientras arranca**,
+   compila WebDriverAgent si la caché no lo trae (`scripts/preparar-wda.mjs`, `xcodebuild build-for-testing` a `.wda`).
+2. Con WDA ya compilado, **lo lanza el propio guion** (`scripts/lib/lanzar-wda.mjs`: el mismo `xcodebuild test-without-building`
+   que usaría Appium, viendo su salida línea a línea) y espera a que conteste `/status` en el 8100. Si XCTest se rinde («Failed to
+   initialize for UI testing … AX loaded notification», como en el Mac Intel del 29-dic) lo mata y relanza al momento (3 intentos;
+   7 min por intento en Intel y 4 en Apple Silicon, con una prórroga si xcodebuild sigue sacando salida). Después arranca Appium y
+   abre **Safari** con `appium:webDriverAgentUrl`: Appium solo se conecta. Sin WDA compilado, Appium lo compila él (plazo 15 min).
+   `WDA_LANZAR=0` vuelve al modo de antes (Appium lanza WDA con `usePrebuiltWDA`).
 3. Recorrido contra producción, con la cuenta de prueba:
    1. abre la PWA (`/?standalone=1`) y comprueba que ese Safari reproduce HLS nativo;
    2. entra con usuario y contraseña (los secretos);
    3. busca películas cuya etiqueta sea Listo/Tarda **con audio latino**;
-   4. toca **Ver** con un toque táctil real → el `<video>` tiene que pasar de **5 s en ≤ 30 s**, sin silenciar y con audio decodificado;
+   4. toca **Ver** con un toque táctil real → el `<video>` tiene que pasar de **5 s en ≤ 30 s** (**45 s en Mac Intel**, donde el
+      simulador decodifica por software; `umbralArranque` dice cuál se aplicó), sin silenciar y con audio decodificado. Los tiempos los
+      mide la propia página desde el toque (eventos `timeupdate`), no el sondeo por WebDriver, que en Intel tarda segundos por lectura;
    5. con el teléfono en vertical el reproductor va girado 90° y ocupa la pantalla; **gira el simulador a horizontal** → ocupa la
-      pantalla, sin giro y sigue reproduciendo; vuelve a vertical;
+      pantalla, sin giro y sigue reproduciendo; vuelve a vertical. El giro (`scripts/lib/giro.mjs`) pone `animationCoolOffTimeout`
+      a 0 (WDA no espera una «quietud» que con video no llega), en Intel pausa el video antes de girar y lo reanuda después, prueba
+      dos maneras (orientation y rotation por ángulos) y es la página quien dice si giró. Si el simulador no puede girar, el paso queda
+      **no verificable**, no como fallo de la app;
    6. **Volver** (cierra el reproductor y suelta el `<video>`); **Ver otra película** y Volver otra vez;
    7. recoge los eventos de fallo que la app guardó (`no_arranca`…), los errores de la página y la consola de Safari.
 4. Siempre (también si falla): graba el **video de la pantalla**, hace capturas, escribe `resultado.json` y `resumen.md`.
+
+**Estados de cada paso**: ✔ ok · ✖ fallo · ? no verificable (el simulador no pudo comprobarlo) · ⤼ saltado (sin tiempo, o no hacía
+falta). **Veredicto**: OK (todo ✔), PARCIAL (nada ✖, pero algo ? o ⤼; el job sale en verde con un aviso) o FALLO.
+
+**Tiempo**: cada paso tiene presupuesto y se salta si no queda tiempo para él (se reserva lo del último paso y el cierre). El tope del
+recorrido es lo que antes llegue: `LIMITE_MIN` (14 por defecto) o el tope del job (`JOB_TOPE_MIN`, 25 por defecto; el inicio del job sale
+del proceso `Runner.Worker`) menos `RESERVA_MIN` (4) para cerrar el video y subir. Así el recorrido termina con veredicto, anotaciones y el
+video bien cerrado aunque el Mac vaya lento (el 29-dic GitHub canceló el job a los 25 min y no quedó nada de eso).
+
+**Capturas**: `simctl io screenshot`; si se cuelga una vez (con el simulador saturado pasó 60 s seguidos), las siguientes van por
+WebDriver. Sin tiempo, se omiten y queda anotado.
 
 ## Dónde quedan los resultados
 
 - **Servidor de CZ Play**: `/opt/iphone-pruebas/resultados/<AAAAMMDD-HHMM>-<sha>/` (hora de Caracas). Se suben solos por SFTP con
   una llave que solo puede escribir ahí. Se borran a los 14 días. No hay que bajar nada de GitHub.
 - **Resumen** en la propia corrida (pestaña *Summary*): tabla de pasos y tiempos de arranque.
+- **Anotaciones** de la corrida (como mucho 8): veredicto, pasos con su tiempo, arranque y estado del `<video>` (readyState,
+  networkState, error, currentTime, audio), el error exacto si falló, capturas fallidas, el final útil del registro de Appium,
+  cómo quedó WebDriverAgent y la carpeta subida. **Se leen sin iniciar sesión** (el repo es público):
+  `GET https://api.github.com/repos/<dueño>/iphone-pruebas/commits/<sha>/check-runs` → `id` → `GET …/check-runs/<id>/annotations`.
+  Pasan por el filtro de secretos y se tapan las URL que no sean de la propia máquina.
 - **Artefacto** de GitHub (3 días): SOLO si falló la subida al servidor, y solo `resultado.json` y `resumen.md` (sin capturas ni
   video). El repo es público, así que cualquiera con cuenta de GitHub podría bajarlo: no lleva credenciales ni registros, y todo lo que
   se escribe pasa por un filtro que tapa la cuenta de prueba.
@@ -45,7 +72,9 @@ pasos de puesta en marcha en [`para-johan/PASOS.md`](para-johan/PASOS.md).
   privado/appium.log registro de Appium sin la cuenta de prueba (solo en el servidor)
 ```
 
-Campos útiles de `resultado.json`: `pasos[].ok/error/detalle`, `pasos[n].detalle.primerAvanceMs` y `cincoSegundosMs` (desde el toque en Ver),
+Campos útiles de `resultado.json`: `pasos[].estado/ok/error/detalle`, `pasos[n].detalle.primerAvanceMs` y `cincoSegundosMs` (desde el
+toque en Ver; `medida` dice si los midió la página o el sondeo), `umbralArranque`, `tiempo` (tope y por qué), `giro.horizontal|vertical`
+(cada intento con su respuesta de WDA y si la página giró), `capturasFallidas`,
 `final.rs/ns/err` (readyState, networkState, error del `<video>`), `final.formato` (`hls`/`mp4`), `fuente.web/proveedor/idiomas`,
 `geometria.vertical|horizontal`, `eventosApp`, `erroresPagina`, `consolaSafari`, `navegador.hlsNativo`.
 
@@ -65,12 +94,15 @@ Campos útiles de `resultado.json`: `pasos[].ok/error/detalle`, `pasos[n].detall
 ```
 para-johan/iphone.yml   el workflow (se pega a mano en .github/workflows/: el servidor no puede publicar ahí)
 para-johan/PASOS.md     pasos de Johan
-scripts/elegir-simulador.mjs   elige/crea/arranca el iPhone y exporta UDID, DEVICE_NAME, IOS_VERSION
+scripts/elegir-simulador.mjs   elige/crea/arranca el iPhone y exporta UDID, DEVICE_NAME, IOS_VERSION (y en paralelo, preparar-wda)
+scripts/preparar-wda.mjs       compila WebDriverAgent a la caché (.wda) si no está, como lo haría el driver
+scripts/lib/lanzar-wda.mjs     lanza el WDA compilado y espera al 8100, relanzando si XCTest se rinde (registro en privado/xcodebuild-wda-test.log)
 scripts/correr.mjs             orquesta Appium + video + recorrido y escribe los resultados
 scripts/lib/recorrido.mjs      el recorrido (pasos)
 scripts/lib/pagina.mjs         funciones que corren DENTRO de la página
 scripts/lib/webdriver.mjs      cliente W3C mínimo (sin dependencias)
 scripts/lib/limpiar.mjs        quita secretos de lo que se guarda
+scripts/lib/anotaciones.mjs    las anotaciones públicas de la corrida (::notice/::error)
 scripts/subir-resultados.sh    sube la carpeta por SFTP con la llave dedicada
 pruebas/*.test.mjs             pruebas del propio repo (npm test), sin macOS
 pruebas/dev/                   herramientas para probar el guion en Linux (app falsa + «Appium» falso con Playwright)

@@ -1,12 +1,15 @@
 #!/usr/bin/env node
 // Elige un iPhone del simulador (el iOS más nuevo que haya en la imagen del runner; iPhone 16 o 15 si están), lo crea si
 // el runtime no trae ninguno, lo arranca y deja UDID / DEVICE_NAME / IOS_VERSION en $GITHUB_ENV para los pasos siguientes.
+// Mientras el simulador arranca (bootstatus, ~2 min la primera vez) compila WebDriverAgent si no está en la caché
+// (scripts/preparar-wda.mjs): así la sesión de Appium no tiene que compilarlo. PREPARAR_WDA=0 lo salta.
 //
 //   node scripts/elegir-simulador.mjs            elige, arranca y exporta
 //   node scripts/elegir-simulador.mjs --solo-elegir   solo imprime la elección (JSON), sin tocar nada
 //   SIMCTL_DEVICES / SIMCTL_RUNTIMES / SIMCTL_DEVICETYPES=<archivo.json>   usa esos JSON en vez de llamar a simctl (pruebas)
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
 import { readFileSync, appendFileSync } from 'node:fs'
+import { prepararDesdeEntorno } from './preparar-wda.mjs'
 
 const PREFERIDOS = ['iPhone 16', 'iPhone 15', 'iPhone 17', 'iPhone 16e', 'iPhone 14']
 
@@ -49,7 +52,16 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   console.log(`Simulador elegido: ${e.nombre} · iOS ${e.version} · ${udid}`)
   try { simctl('boot', udid) } catch (err) { if (!/current state: Booted|Unable to boot device in current state: Booted/i.test(String(err.stderr || err.message))) throw err }
   console.log('Esperando a que arranque del todo (bootstatus)…')
-  execFileSync('xcrun', ['simctl', 'bootstatus', udid, '-b'], { stdio: 'inherit', timeout: 420_000 })
+  const t0 = Date.now()
+  const arranque = new Promise((res, rej) => {
+    const p = spawn('xcrun', ['simctl', 'bootstatus', udid, '-b'], { stdio: 'inherit' })
+    const reloj = setTimeout(() => { p.kill('SIGKILL'); rej(new Error('el simulador no terminó de arrancar en 7 min')) }, 420_000)
+    p.on('error', err => { clearTimeout(reloj); rej(err) })
+    p.on('exit', c => { clearTimeout(reloj); if (c === 0) { console.log(`Simulador arrancado en ${Math.round((Date.now() - t0) / 1000)} s`); res() } else rej(new Error(`simctl bootstatus salió con ${c}`)) })
+  })
+  const wda = process.env.PREPARAR_WDA === '0' ? Promise.resolve() : prepararDesdeEntorno({ ...process.env, UDID: udid, IOS_VERSION: e.version }).catch(err => console.log(`[WDA] error inesperado: ${err.message}`))
+  const [a] = await Promise.allSettled([arranque, wda])
+  if (a.status === 'rejected') throw a.reason
   const salida = { UDID: udid, DEVICE_NAME: e.nombre, IOS_VERSION: e.version }
   console.log(JSON.stringify(salida))
   if (process.env.GITHUB_ENV) appendFileSync(process.env.GITHUB_ENV, Object.entries(salida).map(([k, v]) => `${k}=${v}\n`).join(''))

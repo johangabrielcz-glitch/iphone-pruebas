@@ -49,3 +49,42 @@ test('si Appium no contesta, falla con «plazo» y no se cuelga', async () => {
   await new Promise(r => s2.once('listening', r))
   try { await assert.rejects(Sesion.crear(`http://127.0.0.1:${s2.address().port}`, {}, 300), e => e.codigo === 'plazo') } finally { s.close(); s2.closeAllConnections?.(); s2.close() }
 })
+
+// ───── Plazo de crear la sesión (primera corrida real, 29-dic: «POST /session → fetch failed» a los 314 s) ─────
+// El fetch de Node corta a los 300 s (undici headersTimeout, UND_ERR_HEADERS_TIMEOUT) sin que se le haya pedido. El cliente
+// ya no usa fetch: el único plazo es el que se pasa, y el de crear la sesión es de 15 min.
+import { pedir, PLAZO_SESION_MS } from '../scripts/lib/webdriver.mjs'
+
+test('crear la sesión espera 15 min por defecto (más que los 300 s de undici y que los 600 s de Appium)', () => {
+  assert.ok(PLAZO_SESION_MS >= 15 * 60_000, `PLAZO_SESION_MS=${PLAZO_SESION_MS}`)
+})
+
+test('el cliente no usa fetch (ni su headersTimeout de 300 s escondido)', async () => {
+  const { s, base } = await servidor(() => ({ cuerpo: { value: { sessionId: 'x', capabilities: {} } } }))
+  const original = globalThis.fetch
+  globalThis.fetch = () => { throw new Error('se usó fetch') }
+  try { assert.equal((await Sesion.crear(base, {})).id, 'x') } finally { globalThis.fetch = original; s.close() }
+})
+
+test('una respuesta lenta (cabeceras a los 2,5 s) llega si el plazo es mayor; el plazo pedido sí corta y dice cuánto esperó', async () => {
+  const lento = http.createServer((req, resp) => { req.resume(); setTimeout(() => { resp.writeHead(200, { 'content-type': 'application/json' }); resp.end('{"value":{"sessionId":"lenta","capabilities":{}}}') }, 2_500) })
+  await new Promise(r => lento.listen(0, '127.0.0.1', r))
+  const base = `http://127.0.0.1:${lento.address().port}`
+  try {
+    assert.equal((await Sesion.crear(base, {}, 10_000)).id, 'lenta')
+    await assert.rejects(pedir('POST', `${base}/session`, {}, 500), e => e.codigo === 'plazo' && /sin respuesta en 1 s|a los \d+ s/.test(e.message))
+  } finally { lento.closeAllConnections?.(); lento.close() }
+})
+
+test('un error de red dice la causa, no solo «fetch failed»', async () => {
+  const s2 = http.createServer(() => {}); await new Promise(r => s2.listen(0, '127.0.0.1', r)); const p = s2.address().port; s2.close()
+  await new Promise(r => s2.once('close', r))
+  await assert.rejects(pedir('POST', `http://127.0.0.1:${p}/session`, {}, 5_000), e => e.codigo === 'red' && /ECONNREFUSED/.test(e.message))
+})
+
+// Lenta de verdad (5 min 10 s): PRUEBA_LENTA=1 npm test. Demuestra que pasado el corte de undici la sesión sigue llegando.
+test('cabeceras a los 310 s: con fetch fallaría (UND_ERR_HEADERS_TIMEOUT), aquí llega', { skip: process.env.PRUEBA_LENTA !== '1', timeout: 400_000 }, async () => {
+  const lento = http.createServer((req, resp) => { req.resume(); setTimeout(() => { resp.writeHead(200, { 'content-type': 'application/json' }); resp.end('{"value":{"sessionId":"tarde","capabilities":{}}}') }, 310_000) })
+  await new Promise(r => lento.listen(0, '127.0.0.1', r))
+  try { assert.equal((await Sesion.crear(`http://127.0.0.1:${lento.address().port}`, {})).id, 'tarde') } finally { lento.closeAllConnections?.(); lento.close() }
+})
