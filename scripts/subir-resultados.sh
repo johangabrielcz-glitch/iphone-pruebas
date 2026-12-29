@@ -9,6 +9,9 @@
 #   CZ_SUBIDA_HOST_KEY   línea de known_hosts del servidor: «<ip> ssh-ed25519 AAAA…» (de ahí sale también el destino)
 # Opcional: CZ_SUBIDA_USUARIO (por defecto iphsub), CZ_SUBIDA_INTENTOS (3).
 set -uo pipefail
+# OJO (bash de macOS): una variable SIN llaves pegada a un carácter no ASCII (las comillas «», los puntos suspensivos…) se
+# come el primer byte de ese carácter como parte del nombre («NOMBRE\xc2: unbound variable», primera corrida real).
+# Siempre con llaves, ${NOMBRE}; pruebas/shell.test.mjs lo comprueba en todos los .sh y en el workflow.
 
 DIR="${1:-}"
 [ -n "$DIR" ] && [ -d "$DIR" ] || { echo "uso: $0 <carpeta de resultados>"; exit 2; }
@@ -43,11 +46,13 @@ printf -- '-mkdir /resultados/%s\nput -r %s /resultados/\nls -l /resultados/%s\n
 
 n=1
 while [ "$n" -le "$INTENTOS" ]; do
-  echo "Subiendo «$NOMBRE» (intento $n de $INTENTOS, $(du -sh "$DIR" | cut -f1))…"
+  echo "Subiendo «${NOMBRE}» (intento ${n} de ${INTENTOS}, $(du -sh "$DIR" | cut -f1))…"
   if sftp "${OPC[@]}" -b "$TMP/lote" "$USUARIO@$HOST" > "$TMP/salida" 2>&1; then
     # Nunca se imprime el destino (IP): solo lo subido.
     grep -E '^[-d]r' "$TMP/salida" | sed 's/^/  /' | head -20
-    echo "Subido: resultados/$NOMBRE"
+    echo "Subido: resultados/${NOMBRE}"
+    # Anotación pública (sin el servidor): así se sabe qué carpeta mirar sin iniciar sesión en GitHub.
+    echo "::notice title=Resultados::Subidos al servidor de CZ Play: resultados/${NOMBRE} ($(du -sh "$DIR" | cut -f1))"
     exit 0
   fi
   echo "Falló el intento $n:"; sed -E "s/$HOST/<servidor>/g" "$TMP/salida" | tail -5 | sed 's/^/  /'
