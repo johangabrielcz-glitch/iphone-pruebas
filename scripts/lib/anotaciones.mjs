@@ -1,0 +1,90 @@
+// Anotaciones de GitHub (`::notice::` / `::warning::` / `::error::`) con el diagnóstico de la corrida.
+//
+// Por qué: el repositorio es público y sus anotaciones se leen por la API pública SIN iniciar sesión
+// (GET /repos/{dueño}/{repo}/check-runs/{id}/annotations); los registros del job, no. Así que lo esencial para saber qué
+// pasó tiene que caber aquí: veredicto, pasos con su tiempo, arranque y estado del <video> y el error exacto.
+//
+// GitHub admite 10 anotaciones de cada nivel por paso: esto emite 6 como mucho (con la de WebDriverAgent y la de la subida, 8 por corrida). Todo pasa por el filtro de secretos y,
+// además, se tapan las direcciones que no sean locales (un error puede traer la URL de un vídeo con su token).
+import { limpiar } from './limpiar.mjs'
+
+export const MAX_ANOTACIONES = 6
+export const MAX_TEXTO = 900
+
+const escDatos = s => String(s).replace(/%/g, '%25').replace(/\r/g, '%0D').replace(/\n/g, '%0A')
+const escProp = s => escDatos(s).replace(/:/g, '%3A').replace(/,/g, '%2C')
+const seg = ms => (ms == null ? '—' : `${Math.round(ms / 100) / 10} s`)
+
+/** Tapa las URL que no son de esta máquina (127.0.0.1 / localhost se quedan: dicen qué petición a Appium falló). */
+export const taparUrls = t => String(t).replace(/\b(?:https?|wss?):\/\/[^\s"'<>)\]]+/gi, u => (/^\w+:\/\/(127\.0\.0\.1|localhost)(:\d+)?(\/|$)/i.test(u) ? u : '<url>'))
+
+/** Texto seguro para publicar: sin secretos, sin URL ajenas y recortado. */
+export function seguro(texto, secretos, max = MAX_TEXTO) {
+  const t = taparUrls(limpiar(String(texto ?? ''), secretos))
+  return t.length > max ? `${t.slice(0, max - 1)}…` : t
+}
+
+/** Un comando de flujo de GitHub ya escapado. */
+export function comando(nivel, titulo, texto, secretos = []) {
+  return `::${nivel} title=${escProp(seguro(titulo, secretos, 120))}::${escDatos(seguro(texto, secretos))}`
+}
+
+function lineaVideo(p) {
+  const d = p.detalle
+  if (!d) return `${p.nombre}: sin medidas (${p.error ? 'falló antes de medir' : '—'})`
+  const f = d.final || {}
+  const err = f.err ? `${f.err.code}${f.err.msg ? ` «${f.err.msg}»` : ''}` : '-'
+  return [
+    `${p.ok ? '✔' : '✖'} «${d.pelicula ?? '?'}»: primer avance ${d.primerAvanceMs ?? 'nunca'} ms, 5 s de video a ${d.cincoSegundosMs ?? 'nunca'} ms, gesto ${d.gesto ?? '?'}${d.aToquesParaVer ? `, ${d.aToquesParaVer} «toca para ver»` : ''}`,
+    `  <video> readyState=${f.rs ?? '?'} networkState=${f.ns ?? '?'} error=${err} currentTime=${f.t ?? '?'} pausado=${f.pausado ?? '?'} ${f.formato ?? '?'} ${f.ancho ?? '?'}×${f.alto ?? '?'} buffer=${f.buf ?? '?'}`,
+    `  audio: ${d.audio ? 'sí' : 'NO'}${d.audioVerificable ? '' : ' (no verificable)'} muted=${f.muted ?? '?'} volumen=${f.vol ?? '?'} bytesAudio=${f.bytesAudio ?? '?'}${d.fuente ? ` · fuente ${d.fuente.web ? 'web' : 'torrent'} ${d.fuente.proveedor ?? ''}` : ''}`,
+  ].join('\n')
+}
+
+/**
+ * Las anotaciones de una corrida, a partir de `resultado.json` (R). Devuelve las líneas listas para imprimir.
+ * `secretos`: lo que no puede salir (cuenta de prueba, dirección de CZ Play).
+ */
+export function anotaciones(R, secretos = []) {
+  const ok = R.veredicto === 'OK'
+  const out = []
+  const sim = R.simulador || {}
+  const ses = R.sesion || {}
+  const wda = R.wda ? `${R.wda.estado}${R.wda.ms != null ? ` ${seg(R.wda.ms)}` : ''}${R.wda.motivo ? ` (${R.wda.motivo})` : ''}` : 'sin datos'
+  out.push(comando(ok ? 'notice' : 'error', `iPhone: ${R.veredicto}`, [
+    `${R.veredicto} · ${sim.dispositivo || 'iPhone'} · iOS ${sim.ios || '?'} · ${R.duracionS ?? '?'} s · ${R.ejecucion?.runner || 'runner ?'} · commit ${R.ejecucion?.sha || '?'}`,
+    `WebDriverAgent antes de la sesión: ${wda}`,
+    `sesión de Appium: ${ses.ms != null ? seg(ses.ms) : '—'}${ses.intentos ? ` · intentos: ${ses.intentos.map(i => `${i.prebuilt ? 'con WDA precompilado' : 'compilando WDA'} ${seg(i.ms)}${i.error ? ' ✖' : ' ✔'}`).join(', ')}` : ''}`,
+    R.navegador ? `Safari: HLS nativo ${R.navegador.hlsNativo ? `«${R.navegador.hlsNativo}»` : 'NO'} · viewport ${R.navegador.viewport ? JSON.stringify(R.navegador.viewport) : '?'}` : null,
+  ].filter(Boolean).join('\n'), secretos))
+
+  if (R.pasos?.length) {
+    out.push(comando(ok ? 'notice' : 'warning', 'Pasos', R.pasos.map(p => `${p.ok ? '✔' : '✖'} ${p.n}. ${p.nombre} · ${seg(p.ms)}`).join('\n'), secretos))
+  }
+
+  const vers = (R.pasos || []).filter(p => /^Ver/.test(p.nombre))
+  if (vers.length) out.push(comando(vers.every(p => p.ok) ? 'notice' : 'error', 'Video', vers.map(lineaVideo).join('\n'), secretos))
+
+  if (!ok) {
+    const fallos = (R.pasos || []).filter(p => !p.ok)
+    const texto = [
+      ...fallos.slice(0, 3).map(p => `✖ ${p.n}. ${p.nombre}${p.ms != null ? ` (${seg(p.ms)})` : ''}: ${p.error ?? 'sin terminar'}`),
+      // Si la sesión se intentó dos veces, el primer error (con WDA precompilado) también cuenta: el paso solo guarda el último.
+      ...((R.sesion?.intentos?.length > 1) ? R.sesion.intentos.filter(i => i.error).slice(0, -1).map(i => `sesión ${i.prebuilt ? 'con WDA precompilado' : 'compilando WDA'}: ${i.error}`) : []),
+      R.error ? `general: ${R.error}` : null,
+    ].filter(Boolean).join('\n')
+    out.push(comando('error', 'Error', texto || 'sin detalle (mira veredicto)', secretos))
+  }
+
+  if (R.capturasFallidas?.length) {
+    out.push(comando('warning', 'Capturas', R.capturasFallidas.slice(0, 4).map(c => `${c.nombre}: ${c.motivo}${c.estadoSimulador ? ` · simulador ${c.estadoSimulador}` : ''}${c.respaldo ? ` · respaldo WebDriver: ${c.respaldo}` : ''}`).join('\n'), secretos))
+  }
+
+  if (!ok && R.appiumCola?.length) {
+    // Solo lo que explica un fallo, y sin tiras largas (llaves, identificadores de sesión).
+    const utiles = R.appiumCola.filter(l => /error|fail|exception|timed? ?out|xcodebuild|WebDriverAgent|WDA|unable|cannot|could not|refused/i.test(l))
+    const cola = (utiles.length ? utiles : R.appiumCola).slice(-12).map(l => l.replace(/[A-Za-z0-9+/_=-]{40,}/g, '…').slice(0, 220))
+    out.push(comando('warning', 'Appium (final del registro)', cola.join('\n'), secretos))
+  }
+  return out.slice(0, MAX_ANOTACIONES)
+}
