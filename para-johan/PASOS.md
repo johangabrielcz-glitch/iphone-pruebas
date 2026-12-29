@@ -41,7 +41,7 @@ A partir de ahí, cada rama que JANNIS empuje (que no sea `main`) dispara la pru
   Actions → Variables* crea `RUNNER_MACOS` con el valor `macos-15` (o `macos-14`) y vuelve a lanzar. No hay que tocar el workflow.
 - **Dice que el usuario o la contraseña no entran**: revisa `CZPLAY_USUARIO` / `CZPLAY_CLAVE` (sin espacios al final) o dile a JANNIS
   que mire si la cuenta de prueba sigue activa.
-- **No sube al servidor**: la corrida lo avisa en rojo; el artefacto de GitHub (3 días) queda de respaldo en la propia corrida.
+- **No sube al servidor**: la corrida lo avisa en rojo; el artefacto de GitHub (3 días, solo resultado.json y resumen.md) queda de respaldo en la propia corrida.
 
 ## Ojo
 

@@ -114,20 +114,21 @@ jobs:
           key: wda-${{ runner.os }}-${{ runner.arch }}-${{ steps.xcode.outputs.v }}-${{ env.XCUITEST_VERSION }}-v1
 
       - name: Subir los resultados al servidor de CZ Play
+        id: subir
         if: always()
         env:
           CZ_SUBIDA_LLAVE: ${{ secrets.CZ_SUBIDA_LLAVE }}
           CZ_SUBIDA_HOST_KEY: ${{ secrets.CZ_SUBIDA_HOST_KEY }}
         run: bash scripts/subir-resultados.sh "$SALIDA"
 
-      # Respaldo: el repositorio es público y los artefactos también, así que NO lleva `privado/` (registro de Appium).
-      - name: Artefacto de respaldo (3 días)
-        if: always()
+      # Respaldo SOLO si falló la subida al servidor, y sin capturas ni video: el repositorio es público y sus artefactos también.
+      - name: Artefacto de respaldo (solo si falló la subida; 3 días)
+        if: always() && steps.subir.outcome == 'failure'
         uses: actions/upload-artifact@v4
         with:
           name: iphone-${{ env.NOMBRE }}
           path: |
-            salida/${{ env.NOMBRE }}
-            !salida/${{ env.NOMBRE }}/privado/**
+            salida/${{ env.NOMBRE }}/resultado.json
+            salida/${{ env.NOMBRE }}/resumen.md
           retention-days: 3
           if-no-files-found: warn

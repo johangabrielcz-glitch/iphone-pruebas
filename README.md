@@ -31,8 +31,9 @@ pasos de puesta en marcha en [`para-johan/PASOS.md`](para-johan/PASOS.md).
 - **Servidor de CZ Play**: `/opt/iphone-pruebas/resultados/<AAAAMMDD-HHMM>-<sha>/` (hora de Caracas). Se suben solos por SFTP con
   una llave que solo puede escribir ahí. Se borran a los 14 días. No hay que bajar nada de GitHub.
 - **Resumen** en la propia corrida (pestaña *Summary*): tabla de pasos y tiempos de arranque.
-- **Artefacto** de GitHub (3 días): lo mismo sin el registro de Appium. El repo es público, así que **cualquiera con cuenta de GitHub
-  podría bajarlo**: por eso no lleva credenciales ni registros, y todo lo que se escribe pasa por un filtro que tapa la cuenta de prueba.
+- **Artefacto** de GitHub (3 días): SOLO si falló la subida al servidor, y solo `resultado.json` y `resumen.md` (sin capturas ni
+  video). El repo es público, así que cualquiera con cuenta de GitHub podría bajarlo: no lleva credenciales ni registros, y todo lo que
+  se escribe pasa por un filtro que tapa la cuenta de prueba.
 
 ```
 <carpeta>/
