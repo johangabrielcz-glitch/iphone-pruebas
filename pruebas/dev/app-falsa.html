@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>app falsa (solo para probar el recorrido sin macOS)</title>
+<style>body{margin:0;background:#050912;color:#fff;font:16px -apple-system,sans-serif}button,input{font:inherit}button{min-height:48px;padding:0 18px;margin:8px}input{height:44px;margin:6px;width:80%}</style></head>
+<body><div id="raiz"></div>
+<script>
+// Imita SOLO lo que toca el recorrido: window.__cz.{ctl,e}, el formulario, la ficha con «Ver», el reproductor girado en vertical y Volver.
+const sig = v => ({ value: v })
+const titulos = Array.from({ length: 8 }, (_, i) => ({ id: 'tt' + (1000 + i), titulo: 'Película falsa ' + (i + 1) }))
+const params = new URLSearchParams(location.search)
+const video = document.createElement('video'); video.setAttribute('playsinline', ''); video.muted = false
+Object.assign(video.style, { position: 'absolute', inset: '0', width: '100%', height: '100%', objectFit: 'contain' })
+const ctl = { sesion: { fase: sig('CARGANDO') }, catalogo: sig({ peliculas: [] }), disponibilidad: sig({}), ver: sig(null), espera: sig(null), avisos: sig(null), bloqueo: sig(null) }
+let pantalla = 'cargando', usuario = '', clave = '', error = '', entrando = false, controles = false
+ctl.cerrarReproductor = () => { ctl.ver.value = null; video.removeAttribute('src'); video.load(); controles = false; pintar() }
+ctl.cerrarSesion = () => { ctl.sesion.fase.value = 'FUERA'; pantalla = 'login'; pintar() }
+window.__cz = { ctl, e: { ir(id) { pantalla = id; if (id.startsWith('ficha:')) { const t = id.slice(6); setTimeout(() => { const lista = window.__faltaLatino === t ? ['INGLES'] : ['LATINO']; ctl.disponibilidad.value = { ...ctl.disponibilidad.value, [t]: { estado: 'LISTA', calidades: [720], idiomas: lista } }; pintar() }, 600) } pintar() } } }
+setTimeout(() => { ctl.catalogo.value = { peliculas: titulos }; ctl.sesion.fase.value = 'FUERA'; pantalla = 'login'; pintar() }, 400)
+function verTitulo(t) {
+  try { video.load(); const p = video.play(); p && p.catch(() => {}) } catch (e) {}
+  ctl.ver.value = { titulo: t }; pintar()
+  video.setAttribute('src', 'medios/prueba.mp4'); video.load(); video.play().catch(() => {})
+}
+function pintar() {
+  const r = document.getElementById('raiz'); r.textContent = ''
+  const b = (txt, fn, dis, attrs = {}) => { const x = document.createElement('button'); x.textContent = txt; x.disabled = !!dis; x.onclick = fn; Object.entries(attrs).forEach(([k, v]) => x.setAttribute(k, v)); r.appendChild(x); return x }
+  if (ctl.ver.value) {
+    const girado = innerHeight > innerWidth
+    const raiz = document.createElement('div'); if (girado) raiz.setAttribute('data-girado', 'si')
+    raiz.style.cssText = 'position:fixed;background:#000;overflow:hidden;z-index:50;' + (girado ? `top:0;left:0;width:${innerHeight}px;height:${innerWidth}px;transform-origin:0 0;transform:translateX(${innerWidth}px) rotate(90deg)` : 'inset:0')
+    const host = document.createElement('div'); host.setAttribute('data-video', ''); host.style.cssText = 'position:absolute;inset:0'; host.appendChild(video)
+    host.onclick = () => { controles = !controles; pintar() }
+    raiz.appendChild(host)
+    if (controles) { const a = document.createElement('button'); a.setAttribute('aria-label', 'ATRAS'); a.textContent = '←'; a.style.cssText = 'position:absolute;top:20px;left:20px;z-index:3'; a.onclick = ev => { ev.stopPropagation(); ctl.cerrarReproductor() }; raiz.appendChild(a) }
+    r.appendChild(raiz); return
+  }
+  if (pantalla === 'login') {
+    r.append('Entra a tu cuenta')
+    for (const n of ['Usuario', 'Contraseña']) { const i = document.createElement('input'); i.setAttribute('aria-label', n); i.type = n === 'Usuario' ? 'text' : 'password'; i.value = n === 'Usuario' ? usuario : clave; i.oninput = () => { if (n === 'Usuario') usuario = i.value; else clave = i.value; pintar(); document.querySelector(`input[aria-label="${n}"]`).focus() }; r.appendChild(i) }
+    if (error) r.append(error)
+    b(entrando ? 'Entrando…' : 'Entrar', () => { entrando = true; pintar(); setTimeout(() => { entrando = false; if (usuario === 'ok' && clave === 'clave') { ctl.sesion.fase.value = 'DENTRO'; pantalla = 'inicio'; error = '' } else error = 'Usuario o contraseña incorrectos'; pintar() }, 500) }, !(usuario && clave) || entrando)
+  } else if (pantalla.startsWith('ficha:')) {
+    const t = pantalla.slice(6), d = ctl.disponibilidad.value[t]
+    r.append('Ficha ' + t)
+    b(!d ? 'Comprobando…' : 'Ver', () => verTitulo(titulos.find(x => x.id === t)), !d)
+  } else r.append('Inicio ' + ctl.sesion.fase.value)
+}
+addEventListener('resize', pintar)
+pintar()
+</script></body></html>

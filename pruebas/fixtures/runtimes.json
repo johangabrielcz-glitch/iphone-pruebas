@@ -1,0 +1,6 @@
+{"runtimes":[
+ {"version":"17.5","isAvailable":true,"name":"iOS 17.5","identifier":"com.apple.CoreSimulator.SimRuntime.iOS-17-5","platform":"iOS","supportedDeviceTypes":[{"name":"iPhone 15","identifier":"com.apple.CoreSimulator.SimDeviceType.iPhone-15"},{"name":"iPhone SE (3rd generation)","identifier":"com.apple.CoreSimulator.SimDeviceType.iPhone-SE-3rd-generation"}]},
+ {"version":"18.2","isAvailable":true,"name":"iOS 18.2","identifier":"com.apple.CoreSimulator.SimRuntime.iOS-18-2","platform":"iOS","supportedDeviceTypes":[{"name":"iPhone 16","identifier":"com.apple.CoreSimulator.SimDeviceType.iPhone-16"},{"name":"iPhone 15","identifier":"com.apple.CoreSimulator.SimDeviceType.iPhone-15"},{"name":"iPad Pro 11-inch (M4)","identifier":"com.apple.CoreSimulator.SimDeviceType.iPad-Pro-11-inch-M4-8GB"}]},
+ {"version":"18.10","isAvailable":true,"name":"iOS 18.10","identifier":"com.apple.CoreSimulator.SimRuntime.iOS-18-10","platform":"iOS","supportedDeviceTypes":[{"name":"iPhone 16 Pro","identifier":"com.apple.CoreSimulator.SimDeviceType.iPhone-16-Pro"},{"name":"iPhone 15","identifier":"com.apple.CoreSimulator.SimDeviceType.iPhone-15"}]},
+ {"version":"11.1","isAvailable":true,"name":"watchOS 11.1","identifier":"com.apple.CoreSimulator.SimRuntime.watchOS-11-1","platform":"watchOS","supportedDeviceTypes":[{"name":"Apple Watch Series 10 (46mm)","identifier":"x"}]}
+]}
