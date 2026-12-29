@@ -21,12 +21,28 @@ pasos de puesta en marcha en [`para-johan/PASOS.md`](para-johan/PASOS.md).
    1. abre la PWA (`/?standalone=1`) y comprueba que ese Safari reproduce HLS nativo;
    2. entra con usuario y contraseña (los secretos);
    3. busca películas cuya etiqueta sea Listo/Tarda **con audio latino**;
-   4. toca **Ver** con un toque táctil real → el `<video>` tiene que pasar de **5 s en ≤ 30 s**, sin silenciar y con audio decodificado;
+   4. toca **Ver** con un toque táctil real → el `<video>` tiene que pasar de **5 s en ≤ 30 s** (**45 s en Mac Intel**, donde el
+      simulador decodifica por software; `umbralArranque` dice cuál se aplicó), sin silenciar y con audio decodificado. Los tiempos los
+      mide la propia página desde el toque (eventos `timeupdate`), no el sondeo por WebDriver, que en Intel tarda segundos por lectura;
    5. con el teléfono en vertical el reproductor va girado 90° y ocupa la pantalla; **gira el simulador a horizontal** → ocupa la
-      pantalla, sin giro y sigue reproduciendo; vuelve a vertical;
+      pantalla, sin giro y sigue reproduciendo; vuelve a vertical. El giro (`scripts/lib/giro.mjs`) pone `animationCoolOffTimeout`
+      a 0 (WDA no espera una «quietud» que con video no llega), en Intel pausa el video antes de girar y lo reanuda después, prueba
+      dos maneras (orientation y rotation por ángulos) y es la página quien dice si giró. Si el simulador no puede girar, el paso queda
+      **no verificable**, no como fallo de la app;
    6. **Volver** (cierra el reproductor y suelta el `<video>`); **Ver otra película** y Volver otra vez;
    7. recoge los eventos de fallo que la app guardó (`no_arranca`…), los errores de la página y la consola de Safari.
 4. Siempre (también si falla): graba el **video de la pantalla**, hace capturas, escribe `resultado.json` y `resumen.md`.
+
+**Estados de cada paso**: ✔ ok · ✖ fallo · ? no verificable (el simulador no pudo comprobarlo) · ⤼ saltado (sin tiempo, o no hacía
+falta). **Veredicto**: OK (todo ✔), PARCIAL (nada ✖, pero algo ? o ⤼; el job sale en verde con un aviso) o FALLO.
+
+**Tiempo**: cada paso tiene presupuesto y se salta si no queda tiempo para él (se reserva lo del último paso y el cierre). El tope del
+recorrido es lo que antes llegue: `LIMITE_MIN` (14 por defecto) o el tope del job (`JOB_TOPE_MIN`, 25 por defecto; el inicio del job sale
+del proceso `Runner.Worker`) menos `RESERVA_MIN` (4) para cerrar el video y subir. Así el recorrido termina con veredicto, anotaciones y el
+video bien cerrado aunque el Mac vaya lento (el 29-dic GitHub canceló el job a los 25 min y no quedó nada de eso).
+
+**Capturas**: `simctl io screenshot`; si se cuelga una vez (con el simulador saturado pasó 60 s seguidos), las siguientes van por
+WebDriver. Sin tiempo, se omiten y queda anotado.
 
 ## Dónde quedan los resultados
 
@@ -52,7 +68,9 @@ pasos de puesta en marcha en [`para-johan/PASOS.md`](para-johan/PASOS.md).
   privado/appium.log registro de Appium sin la cuenta de prueba (solo en el servidor)
 ```
 
-Campos útiles de `resultado.json`: `pasos[].ok/error/detalle`, `pasos[n].detalle.primerAvanceMs` y `cincoSegundosMs` (desde el toque en Ver),
+Campos útiles de `resultado.json`: `pasos[].estado/ok/error/detalle`, `pasos[n].detalle.primerAvanceMs` y `cincoSegundosMs` (desde el
+toque en Ver; `medida` dice si los midió la página o el sondeo), `umbralArranque`, `tiempo` (tope y por qué), `giro.horizontal|vertical`
+(cada intento con su respuesta de WDA y si la página giró), `capturasFallidas`,
 `final.rs/ns/err` (readyState, networkState, error del `<video>`), `final.formato` (`hls`/`mp4`), `fuente.web/proveedor/idiomas`,
 `geometria.vertical|horizontal`, `eventosApp`, `erroresPagina`, `consolaSafari`, `navegador.hlsNativo`.
 

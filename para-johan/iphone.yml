@@ -32,6 +32,7 @@ env:
   APPIUM_HOME: ${{ github.workspace }}/.appium
   WDA_DERIVED: ${{ github.workspace }}/.wda
   NO_COLOR: '1'
+  JOB_TOPE_MIN: '40'   # = timeout-minutes del job: el recorrido acaba antes con veredicto y anotaciones (scripts/lib/tiempo.mjs)
 
 jobs:
   iphone:
@@ -39,7 +40,8 @@ jobs:
     # macos-latest = Mac gratuito estándar. Si GitHub cambia de imagen y algo se rompe, se fija en
     # Settings → Secrets and variables → Actions → Variables → RUNNER_MACOS (p. ej. macos-15) sin tocar este archivo.
     runs-on: ${{ vars.RUNNER_MACOS || 'macos-latest' }}
-    timeout-minutes: 35   # la primera corrida sin caché compila WebDriverAgent (~5-7 min); con caché, 10-14 min
+    # Mac Intel sin caché de WebDriverAgent: compilarlo tardó 13,4 min (29-dic). Con caché: ~12-15 min en Apple Silicon, ~20 en Intel.
+    timeout-minutes: 40
     steps:
       - name: Código
         uses: actions/checkout@v5
@@ -97,8 +99,9 @@ jobs:
         run: node scripts/elegir-simulador.mjs
 
       - name: Recorrido en Safari
-        timeout-minutes: 16
+        timeout-minutes: 25
         env:
+          LIMITE_MIN: '20'   # tope interno (menos que el del paso: cierra el video, escribe el JSON y las anotaciones)
           CZPLAY_USUARIO: ${{ secrets.CZPLAY_USUARIO }}
           CZPLAY_CLAVE: ${{ secrets.CZPLAY_CLAVE }}
           CZPLAY_URL: ${{ vars.CZPLAY_URL }}   # opcional: por defecto sale del servidor de la llave de subida
