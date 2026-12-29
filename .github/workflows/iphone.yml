@@ -7,6 +7,9 @@
 #
 # Cómo se dispara: empujando cualquier rama que NO sea main (el servidor publica las ramas como cz/…), o a mano desde
 # la pestaña Actions → «iPhone (Safari en simulador)» → Run workflow.
+#
+# Diagnóstico sin iniciar sesión: el recorrido deja ANOTACIONES (veredicto, pasos con tiempos, arranque y estado del <video>,
+# error exacto) que se leen por la API pública: GET /repos/<dueño>/iphone-pruebas/check-runs/<id>/annotations.
 
 name: iPhone (Safari en simulador)
 
@@ -29,6 +32,7 @@ env:
   APPIUM_HOME: ${{ github.workspace }}/.appium
   WDA_DERIVED: ${{ github.workspace }}/.wda
   NO_COLOR: '1'
+  JOB_TOPE_MIN: '40'   # = timeout-minutes del job: el recorrido acaba antes con veredicto y anotaciones (scripts/lib/tiempo.mjs)
 
 jobs:
   iphone:
@@ -36,7 +40,8 @@ jobs:
     # macos-latest = Mac gratuito estándar. Si GitHub cambia de imagen y algo se rompe, se fija en
     # Settings → Secrets and variables → Actions → Variables → RUNNER_MACOS (p. ej. macos-15) sin tocar este archivo.
     runs-on: ${{ vars.RUNNER_MACOS || 'macos-latest' }}
-    timeout-minutes: 25
+    # Mac Intel sin caché de WebDriverAgent: compilarlo tardó 13,4 min (29-dic). Con caché: ~12-15 min en Apple Silicon, ~20 en Intel.
+    timeout-minutes: 40
     steps:
       - name: Código
         uses: actions/checkout@v5
@@ -66,7 +71,7 @@ jobs:
 
       - name: Caché del driver XCUITest
         id: cache-appium
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: .appium
           key: appium-${{ runner.os }}-${{ runner.arch }}-${{ env.XCUITEST_VERSION }}-${{ hashFiles('package-lock.json') }}
@@ -82,17 +87,21 @@ jobs:
 
       - name: Caché de WebDriverAgent (compilarlo tarda varios minutos)
         id: cache-wda
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v5
         with:
           path: .wda
           key: wda-${{ runner.os }}-${{ runner.arch }}-${{ steps.xcode.outputs.v }}-${{ env.XCUITEST_VERSION }}-v1
 
-      - name: Elegir y arrancar el iPhone del simulador
+      # Mientras el simulador arranca, compila WebDriverAgent si la caché no lo trae (scripts/preparar-wda.mjs): así la sesión
+      # de Appium no tiene que compilarlo (en la primera corrida real eso pasó de 5 min y cortó la petición).
+      - name: Elegir y arrancar el iPhone (y compilar WebDriverAgent si no está en caché)
+        timeout-minutes: 20
         run: node scripts/elegir-simulador.mjs
 
       - name: Recorrido en Safari
-        timeout-minutes: 16
+        timeout-minutes: 25
         env:
+          LIMITE_MIN: '20'   # tope interno (menos que el del paso: cierra el video, escribe el JSON y las anotaciones)
           CZPLAY_USUARIO: ${{ secrets.CZPLAY_USUARIO }}
           CZPLAY_CLAVE: ${{ secrets.CZPLAY_CLAVE }}
           CZPLAY_URL: ${{ vars.CZPLAY_URL }}   # opcional: por defecto sale del servidor de la llave de subida
@@ -108,7 +117,7 @@ jobs:
 
       - name: Guardar la caché de WebDriverAgent
         if: always() && steps.cache-wda.outputs.cache-hit != 'true' && hashFiles('.wda/Build/Products/**/WebDriverAgentRunner-Runner') != ''
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v5
         with:
           path: .wda
           key: wda-${{ runner.os }}-${{ runner.arch }}-${{ steps.xcode.outputs.v }}-${{ env.XCUITEST_VERSION }}-v1
@@ -124,7 +133,7 @@ jobs:
       # Respaldo SOLO si falló la subida al servidor, y sin capturas ni video: el repositorio es público y sus artefactos también.
       - name: Artefacto de respaldo (solo si falló la subida; 3 días)
         if: always() && steps.subir.outcome == 'failure'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: iphone-${{ env.NOMBRE }}
           path: |
