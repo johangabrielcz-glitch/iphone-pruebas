@@ -24,21 +24,29 @@ pasos de puesta en marcha en [`para-johan/PASOS.md`](para-johan/PASOS.md).
 3. Recorrido contra producción, con la cuenta de prueba:
    1. abre la PWA (`/?standalone=1`) y comprueba que ese Safari reproduce HLS nativo;
    2. entra con usuario y contraseña (los secretos);
-   3. busca películas cuya etiqueta sea Listo/Tarda **con audio latino**;
+   3. busca películas **con audio latino** como las elegiría un usuario mirando la ficha: primero «Listo para ver» sin «En latino
+      puede tardar» (la app pone LISTA tras pedir desde ese mismo iPhone la lista y el primer trozo de cada opción), Tarda solo de reserva;
    4. toca **Ver** con un toque táctil real → el `<video>` tiene que pasar de **5 s en ≤ 30 s** (**45 s en Mac Intel**, donde el
       simulador decodifica por software; `umbralArranque` dice cuál se aplicó), sin silenciar y con audio decodificado. Los tiempos los
-      mide la propia página desde el toque (eventos `timeupdate`), no el sondeo por WebDriver, que en Intel tarda segundos por lectura;
+      mide la propia página desde el toque (eventos `timeupdate`), no el sondeo por WebDriver, que en Intel tarda segundos por lectura.
+      Si la app pregunta «El latino no está respondiendo ahora. ¿Seguir en inglés?», queda apuntado cuándo salió (reloj de la página)
+      y se contesta **Seguir en Inglés** con un toque real; si entonces arranca dentro del umbral (contado desde la respuesta) el paso
+      queda en **aviso**, y si no, en fallo;
    5. con el teléfono en vertical el reproductor va girado 90° y ocupa la pantalla; **gira el simulador a horizontal** → ocupa la
       pantalla, sin giro y sigue reproduciendo; vuelve a vertical. El giro (`scripts/lib/giro.mjs`) pone `animationCoolOffTimeout`
       a 0 (WDA no espera una «quietud» que con video no llega), en Intel pausa el video antes de girar y lo reanuda después, prueba
       dos maneras (orientation y rotation por ángulos) y es la página quien dice si giró. Si el simulador no puede girar, el paso queda
       **no verificable**, no como fallo de la app;
-   6. **Volver** (cierra el reproductor y suelta el `<video>`); **Ver otra película** y Volver otra vez;
+   6. **Volver** (`button[aria-label="ATRAS"]`: cierra el reproductor y suelta el `<video>`). Los controles se esconden a los 4 s si
+      el video avanza: se sacan tocando fuera del centro (la pregunta de idioma, centrada, se come los toques de su cuadro) y se
+      reintenta si desaparecen entre leerlos y tocarlos. **Ver otra película** (si el reproductor anterior siguió abierto, la prueba lo
+      cierra por JavaScript y lo apunta) y Volver otra vez;
    7. recoge los eventos de fallo que la app guardó (`no_arranca`…), los errores de la página y la consola de Safari.
 4. Siempre (también si falla): graba el **video de la pantalla**, hace capturas, escribe `resultado.json` y `resumen.md`.
 
-**Estados de cada paso**: ✔ ok · ✖ fallo · ? no verificable (el simulador no pudo comprobarlo) · ⤼ saltado (sin tiempo, o no hacía
-falta). **Veredicto**: OK (todo ✔), PARCIAL (nada ✖, pero algo ? o ⤼; el job sale en verde con un aviso) o FALLO.
+**Estados de cada paso**: ✔ ok · ✖ fallo · ! aviso (funcionó con un tropiezo que un usuario notaría, p. ej. la pregunta de idioma)
+· ? no verificable (el simulador no pudo comprobarlo) · ⤼ saltado (sin tiempo, o no hacía falta). **Veredicto**: OK (todo ✔),
+PARCIAL (nada ✖, pero algo !, ? o ⤼; el job sale en verde con un aviso) o FALLO.
 
 **Tiempo**: cada paso tiene presupuesto y se salta si no queda tiempo para él (se reserva lo del último paso y el cierre). El tope del
 recorrido es lo que antes llegue: `LIMITE_MIN` (14 por defecto) o el tope del job (`JOB_TOPE_MIN`, 25 por defecto; el inicio del job sale
@@ -85,7 +93,7 @@ toque en Ver; `medida` dice si los midió la página o el sondeo), `umbralArranq
   `ios-app`. Queda sin cubrir: el modo standalone de iOS (barras, márgenes seguros, `orientation` del manifest, comportamientos de iOS 18 en
   standalone). Se podría añadir un segundo recorrido que haga *Compartir → Añadir a pantalla de inicio* con el contexto nativo de Appium y abra
   el icono, pero es frágil y no está hecho.
-- **Torrents lentos o 4K**: la prueba elige lo primero que dé Listo/Tarda con latino; la fuente que sonó queda en `fuente`.
+- **Torrents lentos o 4K**: la prueba elige por la etiqueta de la ficha (Listo sin duda en latino primero); la fuente que sonó queda en `fuente`.
 - **Audio audible**: se comprueba `muted`, `volume` y los bytes de audio decodificados por WebKit, no se escucha.
 - **Redes móviles, bloqueo de pantalla, segundo plano.**
 
