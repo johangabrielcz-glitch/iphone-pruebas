@@ -14,7 +14,7 @@ const video = document.createElement('video'); video.setAttribute('playsinline',
 Object.assign(video.style, { position: 'absolute', inset: '0', width: '100%', height: '100%', objectFit: 'contain' })
 const ctl = { sesion: { fase: sig('CARGANDO') }, catalogo: sig({ peliculas: [] }), disponibilidad: sig({}), ver: sig(null), espera: sig(null), avisos: sig(null), bloqueo: sig(null) }
 let pantalla = 'cargando', usuario = '', clave = '', error = '', entrando = false, controles = false, pregunta = null, vistos = 0, ocultar = null
-const conPregunta = !/sin-pregunta/.test(location.hash)
+const conPregunta = !/sin-pregunta|pregunta-encima/.test(location.hash)
 const mostrarControles = si => { controles = si; clearTimeout(ocultar); if (si) ocultar = setTimeout(() => { if (!video.paused) { controles = false; pintar() } }, 4000); pintar() }
 const reproducir = () => { video.setAttribute('src', 'medios/prueba.mp4'); video.load(); video.play().catch(() => {}) }
 ctl.cerrarReproductor = () => { ctl.ver.value = null; pregunta = null; video.removeAttribute('src'); video.load(); controles = false; pintar() }
@@ -24,6 +24,9 @@ setTimeout(() => { ctl.catalogo.value = { peliculas: titulos }; ctl.sesion.fase.
 function verTitulo(t) {
   try { video.load(); const p = video.play(); p && p.catch(() => {}) } catch (e) {}
   ctl.ver.value = { titulo: t }; pintar()
+  // #pregunta-encima: el video arranca, y a los 8 s sale la pregunta y se queda (como el 29-dic, cuando la prueba reanudó el video
+  // por su cuenta sin contestarla): Volver tiene que poder sacar los controles igual.
+  if (/pregunta-encima/.test(location.hash) && vistos++ === 0) { reproducir(); setTimeout(() => { if (ctl.ver.value) { pregunta = { texto: 'El latino no está respondiendo ahora.', pregunta: '¿Seguir en inglés?' }; pintar() } }, 8000); return }
   if (conPregunta && vistos++ === 0) { setTimeout(() => { if (ctl.ver.value) { pregunta = { texto: 'El latino no está respondiendo ahora.', pregunta: '¿Seguir en inglés?' }; pintar() } }, 2500); return }
   reproducir()
 }
