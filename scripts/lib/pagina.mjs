@@ -334,3 +334,201 @@ export function reanudarVideo() {
   return true
 }
 export function resultadoReanudar() { return window.__reanudar || null }
+
+// ───────────── Series, TV en vivo y canales 24/7 (30-dic) ─────────────
+// Lo que toca la PWA: `ctl.catalogo.value.series/titulo(id)/canal(id)` (el Catalogo de src/ui/dominio/catalogo.ts), `ctl.consultarCapitulos`,
+// `ctl.consultarCanales`, `e.ir('ficha:<id>')` / `e.ir('live')`, `e.categoria/e.buscaCanal` (las señales de EstadoMovil) y, en el
+// reproductor, `window.__czSes.estado` (EstadoReproductor de sesionVer.ts: capitulo, canal, enVivo, agotado, aviso, mensaje…).
+
+/** Los primeros títulos de series del catálogo (ids y nombres: es contenido público de la app). */
+export function seriesCatalogo(max) {
+  const c = window.__cz?.ctl?.catalogo?.value
+  const l = (c && (c.series || c.datos?.series)) || []
+  return l.slice(0, max).map(t => ({ id: t.id, titulo: String(t.titulo || '').slice(0, 60) }))
+}
+
+/** Los capítulos de una serie ya con su ficha completa (la lista llega con la meta: `prepararTitulo`). Sin los especiales (T0). */
+export function capitulosDe(id, max = 60) {
+  const t = window.__cz?.ctl?.catalogo?.value?.titulo?.(id)
+  const cs = (t && t.capitulos) || []
+  const l = cs.map((c, i) => ({ i, t: c.t, e: c.e })).filter(x => x.t > 0 && x.e > 0).slice(0, max)
+  return l.length ? l : null
+}
+
+/** Pide a la app que compruebe esos capítulos (lo mismo que hace la ficha con los que se ven). */
+export function consultarCapitulos(id, indices) {
+  const cz = window.__cz, t = cz?.ctl?.catalogo?.value?.titulo?.(id)
+  if (!t) return false
+  cz.ctl.consultarCapitulos(t, indices)
+  return true
+}
+
+/** La etiqueta que la app tiene de cada clave («id:t:e» o «id» de canal): estado, idiomas, calidades y si el latino está en duda. */
+export function dispDe(clave) {
+  const x = window.__cz?.ctl?.disponibilidad?.value?.[clave]
+  return x && x.estado !== 'COMPROBANDO' ? { estado: x.estado, calidades: x.calidades || [], idiomas: x.idiomas || [], enDuda: x.enDuda || null, buscando: x.buscando || null } : null
+}
+
+/** Pone la temporada de esa serie como la que ve la ficha (el chip «Temporada N»). */
+export function ponerTemporada(id, temporada) { window.__cz.e.ponerTemporada(id, temporada); return true }
+
+/**
+ * Marca con data-jt=<marca> la tarjeta del capítulo `indice` (posición en titulo.capitulos) en la fila de su temporada de la ficha
+ * (`[data-lista="eps:<id>:<temporada>"]`, hijos en el mismo orden que los capítulos de esa temporada) y la trae a la vista.
+ * Devuelve cuántas tarjetas tiene la fila (0 = no está), o null si la fila no existe.
+ */
+export function marcarTarjetaCapitulo(id, indice, marca) {
+  for (const x of document.querySelectorAll('[data-jt="' + marca + '"]')) x.removeAttribute('data-jt')
+  const t = window.__cz?.ctl?.catalogo?.value?.titulo?.(id)
+  const cs = (t && t.capitulos) || []
+  const c = cs[indice]
+  if (!c) return null
+  const fila = document.querySelector('[data-lista="eps:' + id + ':' + c.t + '"]')
+  if (!fila) return null
+  const idx = []
+  cs.forEach((x, i) => { if (x.t === c.t) idx.push(i) })
+  const el = fila.children[idx.indexOf(indice)]
+  if (!el) return 0
+  try { el.scrollIntoView({ inline: 'center', block: 'nearest' }) } catch (e) { /* nada */ }
+  el.setAttribute('data-jt', marca)
+  return fila.children.length
+}
+
+/** Abre «TV en vivo» (si no está) y deja el buscador en el nombre del canal: así su fila es de las primeras. null = la app no tiene ese canal. */
+export function irACanal(id) {
+  const cz = window.__cz
+  const c = cz?.ctl?.catalogo?.value?.canal?.(id)
+  if (!c) return null
+  if (cz.e.actual !== 'live') cz.e.ir('live')
+  cz.e.buscaCanal.value = c.nombre
+  cz.e.canal.value = 0
+  return { id: c.id, nombre: c.nombre, cat: c.cat || null }
+}
+/** ¿La app ya tiene en su lista completa ese canal? (la lista de miles llega después de abrir «TV en vivo»). */
+export function tieneCanal(id) { return !!window.__cz?.ctl?.catalogo?.value?.canal?.(id) }
+/** Los primeros ids de canales de una categoría («Venezuela», «Series 24/7»…). */
+export function canalesDeCategoria(cat, max) {
+  const l = window.__cz?.ctl?.catalogo?.value?.canales?.(cat) || []
+  return l.slice(0, max).map(c => ({ id: c.id, nombre: String(c.nombre || '').slice(0, 50) }))
+}
+/** Pide a la app que compruebe ese canal (como hace la lista con los que se ven). */
+export function consultarCanal(id) {
+  const cz = window.__cz, c = cz?.ctl?.catalogo?.value?.canal?.(id)
+  if (!c) return false
+  cz.ctl.consultarCanales([c])
+  return true
+}
+/** Marca la fila de ese canal en la lista de «TV en vivo» y la trae a la vista. */
+export function marcarFilaCanal(id, marca) {
+  for (const x of document.querySelectorAll('[data-jt="' + marca + '"]')) x.removeAttribute('data-jt')
+  const el = Array.prototype.find.call(document.querySelectorAll('[data-canal]'), e => e.getAttribute('data-canal') === id)
+  if (!el) return false
+  try { el.scrollIntoView({ block: 'center' }) } catch (e) { /* nada */ }
+  el.setAttribute('data-jt', marca)
+  return true
+}
+
+/** El reproductor tal como lo ve su sesión (sesionVer.ts): qué capítulo o canal tiene, si agotó las opciones y qué avisa. */
+export function estadoSesion() {
+  const e = window.__czSes && window.__czSes.estado
+  if (!e) return null
+  return {
+    titulo: e.titulo ? e.titulo.id : null, capitulo: e.capitulo, canal: e.canal ? e.canal.id : null, enVivo: !!e.enVivo,
+    cargando: !!e.cargando, reproduciendo: !!e.reproduciendo, agotado: !!e.agotado, pideToque: !!e.pideToque, terminado: !!e.terminado,
+    aviso: e.aviso ? String(e.aviso).slice(0, 120) : null, mensaje: e.mensaje ? String(e.mensaje).slice(0, 120) : null,
+    hayCapituloSiguiente: !!e.hayCapituloSiguiente, buffer: e.buffer ?? null,
+    stream: window.__czSes.actualF && window.__czSes.actualF.stream ? String(window.__czSes.actualF.stream.name || '').replace(/\s+/g, ' ').slice(0, 60) : null,
+  }
+}
+
+/** ¿Está el reproductor abierto en ese contenido? (serie: título y capítulo; canal: su id.) */
+export function abiertoEn(id, capitulo) {
+  const c = window.__cz && window.__cz.ctl
+  const v = c && c.ver && c.ver.value, e = c && c.espera && c.espera.value
+  if (capitulo == null) return !!((v && v.canal && v.canal.id === id) || (v && v.titulo && v.titulo.id === id))
+  return !!((v && v.titulo && v.titulo.id === id && v.capitulo === capitulo) || (e && e.titulo && e.titulo.id === id && e.capitulo === capitulo))
+}
+
+/** El título (de la sesión del reproductor) en pantalla: «T1 · E2 · nombre» o «En vivo · …», para el informe. */
+export function lineaReproductor() {
+  const el = document.querySelector('[data-video]')
+  const raiz = el && el.parentElement
+  if (!raiz) return null
+  const t = Array.prototype.map.call(raiz.querySelectorAll('div'), d => (d.childElementCount ? '' : (d.textContent || '').replace(/\s+/g, ' ').trim())).filter(Boolean)
+  return t.slice(0, 3).join(' | ').slice(0, 200)
+}
+
+/**
+ * Mide el avance del <video> DESDE LA PÁGINA, en tiempo de reproducción (no en el currentTime absoluto: un canal en vivo o un
+ * capítulo con punto de retoma no empiezan en 0). La base es el currentTime del primer `playing` tras marcar; «5 s» = base + 5.
+ * También apunta cada salto hacia atrás de más de 1 s (un bucle o una repetición: el 29-dic Big Bang 24/7 volvía a empezar),
+ * las muestras (~1 por segundo) y los toques (el primero, `toque`, es el que abrió el contenido).
+ */
+export function marcarAvance() {
+  window.__avance = { t0: performance.now(), toque: null, base: null, baseWall: null, srcBase: null, primer: null, cinco: null, ultimoT: null, maxT: null, ultimoWall: null, saltos: [], muestras: [], seeks: 0, pregunta: null, esperaRespuesta: false, respuesta: null }
+  if (!window.__avanceOido) {
+    window.__avanceOido = true
+    const toque = () => {
+      const x = window.__avance
+      if (!x) return
+      if (x.toque == null) x.toque = performance.now()
+      else if (x.esperaRespuesta && x.respuesta == null) { x.respuesta = performance.now(); x.esperaRespuesta = false }
+    }
+    document.addEventListener('touchstart', toque, true)
+    document.addEventListener('click', toque, true)
+    try {
+      new MutationObserver(() => {
+        const x = window.__avance
+        if (x && x.pregunta == null && document.querySelector('[data-prueba="pregunta-idioma"]')) x.pregunta = performance.now()
+      }).observe(document.body, { childList: true, subtree: true })
+    } catch (e) { /* sin MutationObserver: queda la hora del sondeo */ }
+    document.addEventListener('playing', e => {
+      const x = window.__avance, v = e.target
+      if (!x || x.base != null || !v || typeof v.currentTime !== 'number') return
+      x.base = v.currentTime; x.baseWall = performance.now(); x.srcBase = (v.currentSrc || '').slice(-40)
+    }, true)
+    document.addEventListener('seeking', () => { const x = window.__avance; if (x && x.base != null) x.seeks++ }, true)
+    document.addEventListener('timeupdate', e => {
+      const x = window.__avance, v = e.target
+      if (!x || x.base == null || !v || typeof v.currentTime !== 'number') return
+      const t = v.currentTime, ahora = performance.now()
+      if (x.ultimoT != null && t < x.ultimoT - 1 && x.saltos.length < 20) x.saltos.push({ msDesdeBase: Math.round(ahora - x.baseWall), de: +x.ultimoT.toFixed(1), a: +t.toFixed(1) })
+      x.ultimoT = t; x.ultimoWall = ahora
+      if (x.maxT == null || t > x.maxT) x.maxT = t
+      const d = t - x.base
+      if (x.primer == null && d > 0.5) x.primer = ahora
+      if (x.cinco == null && d >= 5) x.cinco = ahora
+      const m = x.muestras
+      if (!m.length || ahora - m[m.length - 1].w >= 1000) { m.push({ w: ahora, t: +t.toFixed(2) }); if (m.length > 120) m.shift() }
+    }, true)
+  }
+  return true
+}
+/** Lo medido desde marcarAvance: ms desde el toque a 0,5 s y 5 s de reproducción, lo reproducido, los saltos atrás y el ritmo. */
+export function leerAvance() {
+  const a = window.__avance
+  if (!a) return null
+  const base = a.toque != null ? a.toque : a.t0
+  const d = t => (t == null ? null : Math.round(t - base))
+  const ahora = performance.now()
+  const reproducidoS = a.base != null && a.maxT != null ? +(a.maxT - a.base).toFixed(2) : 0
+  const pared = a.baseWall != null && a.ultimoWall != null ? (a.ultimoWall - a.baseWall) / 1000 : 0
+  return {
+    primer: d(a.primer), cinco: d(a.cinco), pregunta: d(a.pregunta), respuesta: d(a.respuesta), desde: a.toque != null ? 'toque' : 'marca',
+    empezo: a.base != null, base: a.base != null ? +a.base.toFixed(2) : null, reproducidoS, paredS: +pared.toFixed(2), ritmo: pared > 3 ? +(reproducidoS / pared).toFixed(2) : null,
+    saltos: a.saltos, seeks: a.seeks, hace: Math.round(ahora - (a.ultimoWall ?? a.t0)),
+    muestras: a.muestras.slice(-12).map(m => [Math.round(m.w - (a.baseWall ?? a.t0)), m.t]),
+  }
+}
+/** El próximo toque es la respuesta a la pregunta de idioma. */
+export function marcarRespuestaAvance() { const a = window.__avance; if (a) { a.esperaRespuesta = true; a.respuesta = null } return !!a }
+
+/** Cierra el reproductor (y una espera de «Un momento…») y saca su pantalla de la pila, como lo haría «Volver»: para pasar a otro candidato. */
+export function cerrarYSalir() {
+  const cz = window.__cz
+  if (!cz) return false
+  try { cz.ctl.cancelarEspera() } catch (e) { /* nada */ }
+  try { cz.ctl.cerrarReproductor() } catch (e) { /* nada */ }
+  if (cz.e.actual === 'player') cz.e.volver()
+  return true
+}
