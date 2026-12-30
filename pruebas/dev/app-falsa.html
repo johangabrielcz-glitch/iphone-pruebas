@@ -12,6 +12,10 @@
 //   #sin-sig           el reproductor no ofrece «Siguiente capítulo»: fallo
 //   #serie-sin-fuente  la serie preferida no tiene fuente: se salta a otra
 //   #sig-roto          el botón «Siguiente capítulo» no hace nada: fallo
+//   #espn-fuente-caida ESPN 3 y ESPN 7 Latam no tienen señal: la prueba salta al siguiente de la lista y sigue (no es fallo de la app)
+//   #espn-oculto       ESPN 7 Latam no sale en la lista de la app: HALLAZGO (aviso), y se pasa al siguiente
+//   #espn-retrocede    ESPN Premium retrocede el tiempo (clip de 6 s en bucle): aviso de salto atrás (en vivo no es fallo firme)
+//   #espn-sin-audio    ESPN 3 Latam suena mudo: fallo de la app
 //   #reajuste247       el 24/7 de Big Bang arranca en el segundo 30 y al 1,2 s se reajusta al 2 (como un punto «al aire» corregido): NO es fallo
 // Como la PWA: los controles se esconden a los 4 s si el video avanza, un toque fuera los saca o los quita, y en el PRIMER «Ver»
 // (salvo con #sin-pregunta en la dirección) sale la pregunta de idioma centrada, que se come los toques de su cuadro.
@@ -27,7 +31,8 @@ let pantalla = 'cargando', usuario = '', clave = '', error = '', entrando = fals
 const conPregunta = !/sin-pregunta|pregunta-encima/.test(location.hash)
 const mostrarControles = si => { controles = si; clearTimeout(ocultar); if (si) ocultar = setTimeout(() => { if (!video.paused) { controles = false; pintar() } }, 4000); pintar() }
 const reproducir = (src = 'medios/prueba.mp4', loop = false) => { video.loop = loop; video.removeAttribute('src'); video.setAttribute('src', src); video.load(); video.play().catch(() => {}) }
-video.addEventListener('playing', () => { const v = ctl.ver.value; if (v) v.cargando = false })
+let silenciar = false
+video.addEventListener('playing', () => { if (silenciar) video.muted = true; const v = ctl.ver.value; if (v) v.cargando = false })
 ctl.cerrarReproductor = () => { ctl.ver.value = null; pregunta = null; v247 = false; video.loop = false; video.removeAttribute('src'); video.load(); controles = false; pintar() }
 ctl.cerrarSesion = () => { ctl.sesion.fase.value = 'FUERA'; pantalla = 'login'; pintar() }
 // ── Series: la portada trae el título sin capítulos; la ficha los trae (meta) y la app comprueba los que se ven. ──
@@ -37,10 +42,11 @@ const catalogo = { peliculas: [], series: [], titulo(id) { return [...this.pelic
 // ── Canales: la lista completa llega tras abrir «TV en vivo» (como la real: miles). ──
 let canalesCargados = false
 const base = [['cztv:ESPN.us', 'ESPN'], ['cztv:ESPN2.us', 'ESPN 2'], ['cztv:ESPN8TheOcho.us', 'ESPN8 The Ocho'], ['cztv:Globovision.ve', 'Globovision'], ['cztv:Colombeia.ve', 'Colombeia'], ['cztv:IVC.ve', 'IVC']]
-const todosLosCanales = () => !canalesCargados ? [] : [...base.map(([id, nombre]) => ({ id, nombre, cat: 'Venezuela' })), ...Array.from({ length: 40 }, (_, i) => ({ id: 'cztv:Relleno' + i, nombre: 'Canal relleno ' + i, cat: 'Noticias' })),
+const espnLatam = [['cztv:ESPN3LatinAmerica.us', 'ESPN 3 Latin America'], ['cztv:ESPN7LatinAmerica.us', 'ESPN 7 Latin America'], ['cztv:ESPNPremium.ar', 'ESPN Premium'], ['cztv:ESPNLatinAmerica.us', 'ESPN Latin America'], ['cztv:ESPN2LatinAmerica.us', 'ESPN 2 Latin America'], ['cztv:ESPN4LatinAmerica.us', 'ESPN 4 Latin America'], ['cztv:ESPN5LatinAmerica.us', 'ESPN 5 Latin America'], ['cztv:ESPN6LatinAmerica.us', 'ESPN 6 Latin America'], ['cztv:ESPNDeportes.us', 'ESPN Deportes']]
+const todosLosCanales = () => !canalesCargados ? [] : [...base.map(([id, nombre]) => ({ id, nombre, cat: 'Venezuela' })), ...espnLatam.filter(([id]) => !(/espn-oculto/.test(H) && id === 'cztv:ESPN7LatinAmerica.us')).map(([id, nombre]) => ({ id, nombre, cat: 'Deportes' })), ...Array.from({ length: 40 }, (_, i) => ({ id: 'cztv:Relleno' + i, nombre: 'Canal relleno ' + i, cat: 'Noticias' })),
   { id: 'cz247:tt0898266', nombre: 'The Big Bang Theory 24/7', cat: 'Series 24/7' }, { id: 'cz247:tt0108778', nombre: 'Friends 24/7', cat: 'Series 24/7' }]
 const norm = t => t.toLowerCase().normalize('NFD').replace(/\p{M}+/gu, '')
-const caidos = () => (/todos-caidos-tv/.test(H) ? () => true : /fuente-caida-tv/.test(H) ? id => /ESPN\.us|ESPN2\.us/.test(id) : () => false)
+const caidos = () => (/todos-caidos-tv/.test(H) ? () => true : /fuente-caida-tv/.test(H) ? id => /ESPN\.us|ESPN2\.us/.test(id) : /espn-fuente-caida/.test(H) ? id => /ESPN3Latin|ESPN7Latin/.test(id) : () => false)
 let ses = null // lo que cuelga de window.__czSes
 const estadoSes = () => { const v = ctl.ver.value; if (!v) return null; const r = { titulo: v.titulo || null, capitulo: v.capitulo || 0, canal: v.canal || null, enVivo: !!v.canal, cargando: !!v.cargando, reproduciendo: !video.paused, agotado: !!v.agotado, pideToque: false, terminado: false, aviso: v.aviso || null, mensaje: null, hayCapituloSiguiente: !/sin-sig/.test(H) && !!v.titulo && !!(v.titulo.capitulos || [])[(v.capitulo || 0) + 1], buffer: 100 }; return r }
 const publicarSes = () => { const e = estadoSes(); window.__czSes = e ? { estado: e, actualF: { stream: { name: v247 ? '24/7 · T10E3' : 'stream falso' } } } : undefined }
@@ -82,6 +88,7 @@ ctl.verTitulo = (t, i = 0) => {
   ctl.ver.value = { titulo: t, capitulo: i, canal: null, cargando: true }; pintar(); reproducir()
 }
 ctl.verCanal = c => {
+  silenciar = false; video.muted = false
   desbloquear()
   const es247 = c.id.startsWith('cz247:'); v247 = es247
   const cae = caidos()(c.id)
@@ -90,6 +97,8 @@ ctl.verCanal = c => {
   if (cae) return
   // #bucle247: el 24/7 de Big Bang se repite (clip de 6 s en bucle): el tiempo retrocede.
   if (es247 && /bucle247/.test(H) && c.id === 'cz247:tt0898266') reproducir('medios/corto.mp4', true)
+  else if (/espn-retrocede/.test(H) && c.id === 'cztv:ESPNPremium.ar') reproducir('medios/corto.mp4', true)
+  else if (/espn-sin-audio/.test(H) && c.id === 'cztv:ESPN3LatinAmerica.us') { silenciar = true; reproducir(); video.muted = true }
   else if (es247 && /reajuste247/.test(H) && c.id === 'cz247:tt0898266') {
     reproducir()
     video.addEventListener('loadedmetadata', () => { video.currentTime = 30 }, { once: true })

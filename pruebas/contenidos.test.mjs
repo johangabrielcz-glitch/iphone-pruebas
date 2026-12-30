@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
   ordenarPorPreferencia, elegirParCapitulos, fuerzaCapitulo, fuerzaPar, ordenarSeriesProbadas, clasificarIntento, juzgarSostenido, decidirCandidatos,
-  SERIES_PREFERIDAS, CANALES_247_PREFERIDOS,
+  SERIES_PREFERIDAS, CANALES_247_PREFERIDOS, ESPN_LATAM, ESPN_LATAM_PREFERIDOS, ESPN_ROTULOS, ESPN_MINIMO,
 } from '../scripts/lib/contenidos.mjs'
 
 const lista = [{ id: 'a' }, { id: 'tt0903747' }, { id: 'b' }, { id: 'tt9813792' }]
@@ -102,4 +102,24 @@ test('lo que es evidencia firme de la app', () => {
   assert.equal(c({ cinco: 3000, audio: false }).firme, true)
   assert.equal(c({ bloqueo: 'x' }).firme, true)
   assert.equal(c({ empezo: false }).firme, undefined)
+})
+
+test('ESPN Latinoamérica: primero los que pidió Johan (3, 7, Premium), sin repetidos y con reserva de sobra', () => {
+  assert.deepEqual(ESPN_LATAM_PREFERIDOS.slice(0, 3), ['cztv:ESPN3LatinAmerica.us', 'cztv:ESPN7LatinAmerica.us', 'cztv:ESPNPremium.ar'])
+  assert.equal(new Set(ESPN_LATAM_PREFERIDOS).size, ESPN_LATAM.length)
+  assert.ok(ESPN_MINIMO >= 3 && ESPN_LATAM.length >= ESPN_MINIMO + 3, 'hay reservas suficientes si cae alguna señal')
+  assert.equal(ESPN_ROTULOS['cztv:ESPNPremium.ar'], 'ESPN Premium')
+  for (const id of ESPN_LATAM_PREFERIDOS) assert.match(id, /^cztv:ESPN/)
+})
+
+test('ESPN: un canal que la PWA no muestra es un hallazgo de la app, no una señal caída: con otro que sirva queda en aviso y dicho', () => {
+  const falta = { nombre: 'ESPN 7 Latin America', clase: 'app', motivo: 'HALLAZGO: la PWA no muestra «ESPN 7 Latin America»' }
+  const ok = { nombre: 'ESPN Premium', clase: 'ok', motivo: null }
+  const d = decidirCandidatos([falta, ok])
+  assert.equal(d.estado, 'aviso'); assert.match(d.mensaje, /HALLAZGO/); assert.equal(d.ganador.nombre, 'ESPN Premium')
+  // una señal caída por la fuente, en cambio, se salta sin tocar el resultado
+  const caida = { nombre: 'ESPN 3 Latin America', clase: 'fuente', motivo: 'la app agotó todas las opciones' }
+  assert.equal(decidirCandidatos([caida, ok]).estado, 'ok')
+  // todo hallazgo y nada que sirva: fallo
+  assert.equal(decidirCandidatos([falta]).estado, 'fallo')
 })

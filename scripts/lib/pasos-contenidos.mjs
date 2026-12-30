@@ -11,7 +11,7 @@
 import * as P from './pagina.mjs'
 import { elegirRespuesta, juzgarArranque } from './arranque.mjs'
 import {
-  CANALES_247_PREFERIDOS, CANALES_TV_PREFERIDOS, SERIES_PREFERIDAS, clasificarIntento, decidirCandidatos, elegirParCapitulos, fuerzaPar,
+  CANALES_247_PREFERIDOS, CANALES_TV_PREFERIDOS, ESPN_LATAM_PREFERIDOS, ESPN_MINIMO, ESPN_ROTULOS, SERIES_PREFERIDAS, clasificarIntento, decidirCandidatos, elegirParCapitulos, fuerzaPar,
   juzgarSostenido, ordenarPorPreferencia, ordenarSeriesProbadas, textoOmitidos,
 } from './contenidos.mjs'
 
@@ -251,13 +251,16 @@ export async function pasosContenidos(ctx, h) {
 
   // ───────────────────────── TV EN VIVO y 24/7 ─────────────────────────
   /** Abre «TV en vivo», busca el canal por su nombre y lo abre con un toque en su fila. → intento (clase, motivo, m) */
-  const intentarCanal = async (c, { etiqueta, observarS, es247 }) => {
+  const intentarCanal = async (c, { etiqueta, observarS, es247, esperaListaMs = 60_000, faltaEsDeLaApp = false }) => {
     const nombre = c.nombre || c.id
     try {
       await cerrar()
       await s.js(() => { const e = window.__cz.e; if (e.actual !== 'live') e.ir('live'); return true })
-      const tiene = await esperar(s, P.tieneCanal, { ms: 60_000, cada: 1000, args: [c.id] })
-      if (!tiene) return { clase: 'fuente', motivo: 'la lista de canales de la app no trae ese canal hoy', m: { nombre } }
+      const tiene = await esperar(s, P.tieneCanal, { ms: esperaListaMs, cada: 1000, args: [c.id] })
+      // Un canal que el catálogo del addon trae pero la PWA no muestra es un HALLAZGO (de la app o de su filtro), no una señal caída.
+      if (!tiene) return faltaEsDeLaApp
+        ? { clase: 'app', motivo: `HALLAZGO: la PWA no muestra «${nombre}» en su lista de «TV en vivo» (el catálogo del addon sí lo trae)`, m: { nombre, id: c.id } }
+        : { clase: 'fuente', motivo: 'la lista de canales de la app no trae ese canal hoy', m: { nombre } }
       const q = await s.js(P.irACanal, c.id)
       await s.js(P.consultarCanal, c.id)
       const d = await esperar(s, P.dispDe, { ms: 30_000, cada: 800, args: [c.id] })
@@ -304,6 +307,37 @@ export async function pasosContenidos(ctx, h) {
     return cerrarPaso(d, intentos)
   }, { presupuestoMs: (lento ? 600 : 330) * 1000, minimoMs: 100_000 })
   await paso('Volver (TV en vivo): cierra el reproductor', () => volver('tv-volver'), { presupuestoMs: (lento ? 120 : 75) * 1000, minimoMs: 30_000 })
+
+  // ───────────────────── ESPN Latinoamérica (30-dic 2:51 a. m.) ─────────────────────
+  // Johan: «quiero ver algunos de esos ESPN nuevos en el iPhone»: al menos ESPN_MINIMO distintos, cada uno con su Volver. Una señal que cae por
+  // la fuente se dice y se pasa al siguiente de la lista; uno que la PWA no muestra es un hallazgo (queda dicho y se pasa al siguiente).
+  const espnCola = [...ESPN_LATAM_PREFERIDOS]
+  info.espn = []
+  let espnListaLista = false
+  for (let k = 1; k <= ESPN_MINIMO; k++) {
+    const et = `espn${k}`
+    await paso(`TV en vivo: ESPN Latinoamérica ${k} de ${ESPN_MINIMO} arranca (>5 s en ≤${umbralS} s), con audio y sin saltos atrás`, async ctl => {
+      await s.js(() => { const e = window.__cz.e; if (e.actual !== 'live') e.ir('live'); return true })
+      // La lista completa de canales llega tras abrir «TV en vivo»: se espera una vez; luego, cada canal se busca con poca espera.
+      if (!espnListaLista) { await esperar(s, ids => ids.some(id => !!window.__cz?.ctl?.catalogo?.value?.canal?.(id)), { ms: 60_000, cada: 1000, args: [ESPN_LATAM_PREFERIDOS] }); espnListaLista = true }
+      const intentos = []
+      while (espnCola.length && intentos.length < 3) {
+        if (ctl.abandonado) break
+        const id = espnCola.shift()
+        const nombre = (await s.js(i => { const c = window.__cz?.ctl?.catalogo?.value?.canal?.(i); return c ? c.nombre : null }, id).catch(() => null)) || ESPN_ROTULOS[id] || id
+        const r = await intentarCanal({ id, nombre }, { etiqueta: et, observarS: 10, es247: false, esperaListaMs: 4_000, faltaEsDeLaApp: true })
+        intentos.push({ nombre, id, ...r })
+        if (r.clase === 'ok') break
+        log(`  ${et} ${nombre}: ${r.clase}: ${r.motivo}`)
+        await cerrar()
+      }
+      const d = decidirCandidatos(intentos)
+      if (d.ganador) info.espn.push({ canal: d.ganador.nombre, id: d.ganador.id, cincoSegundosMs: d.ganador.m.cincoSegundosMs, reproducidoS: d.ganador.m.observado?.reproducidoS, ritmo: d.ganador.m.observado?.ritmo, saltos: d.ganador.m.observado?.saltos?.length ?? 0, audio: d.ganador.m.audio })
+      guardar?.()
+      return cerrarPaso(d, intentos)
+    }, { presupuestoMs: (lento ? 420 : 230) * 1000, minimoMs: 90_000 })
+    await paso(`Volver (ESPN ${k} de ${ESPN_MINIMO}): cierra el reproductor`, () => volver(`${et}-volver`), { presupuestoMs: (lento ? 120 : 75) * 1000, minimoMs: 30_000 })
+  }
 
   await paso(`canal 24/7: arranca (>5 s en ≤${umbralS} s), el tiempo avanza y no se repite`, async ctl => {
     await s.js(() => { const e = window.__cz.e; if (e.actual !== 'live') e.ir('live'); return true })

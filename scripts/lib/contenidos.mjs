@@ -12,6 +12,20 @@ import { fuerzaLatino } from './arranque.mjs'
 export const SERIES_PREFERIDAS = ['tt0903747', 'tt9813792', 'tt1196946', 'tt0898266', 'tt0108778', 'tt0944947']
 /** TV en vivo: los que el vigía de ESPN tiene en verde (ESPN, ESPN 2, The Ocho), Globovisión y un canal de Pluto. */
 export const CANALES_TV_PREFERIDOS = ['cztv:ESPN.us', 'cztv:ESPN2.us', 'cztv:ESPN8TheOcho.us', 'cztv:Globovision.ve', 'czfast:pluto:5e82bb378601b80007b4bd78']
+/**
+ * ESPN Latinoamérica nuevos en producción desde el 30-dic 2:51 a. m. (cada uno con varias señales). Orden de prueba: el que pidió Johan primero
+ * (ESPN 3, ESPN 7, ESPN Premium) y luego el resto, que sirve de reserva cuando una señal cae por la fuente.
+ */
+export const ESPN_LATAM = [
+  ['cztv:ESPN3LatinAmerica.us', 'ESPN 3 Latin America'], ['cztv:ESPN7LatinAmerica.us', 'ESPN 7 Latin America'], ['cztv:ESPNPremium.ar', 'ESPN Premium'],
+  ['cztv:ESPNLatinAmerica.us', 'ESPN Latin America'], ['cztv:ESPN2LatinAmerica.us', 'ESPN 2 Latin America'], ['cztv:ESPN4LatinAmerica.us', 'ESPN 4 Latin America'],
+  ['cztv:ESPN5LatinAmerica.us', 'ESPN 5 Latin America'], ['cztv:ESPN6LatinAmerica.us', 'ESPN 6 Latin America'], ['cztv:ESPNDeportes.us', 'ESPN Deportes'],
+]
+export const ESPN_LATAM_PREFERIDOS = ESPN_LATAM.map(([id]) => id)
+export const ESPN_ROTULOS = Object.fromEntries(ESPN_LATAM)
+/** Cuántos ESPN distintos tiene que ver la prueba (Johan: al menos 3). */
+export const ESPN_MINIMO = 3
+
 /** 24/7: Big Bang primero (el bucle de hls.js que se arregló el 29-dic), luego otros propios. */
 export const CANALES_247_PREFERIDOS = ['cz247:tt0898266', 'cz247:tt0108778', 'cz247:tt0096697', 'cz247:tt6226232']
 
