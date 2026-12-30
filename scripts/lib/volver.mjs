@@ -47,7 +47,7 @@ export function hayQuePausar(intento) {
  */
 export function veredictoVolver(intentos) {
   const enAtras = intentos.find(i => i.clase === 'en_atras_sin_efecto')
-  if (enAtras) return { estado: 'fallo', motivo: `el toque cayó en la flecha (${enAtras.dedo?.x},${enAtras.dedo?.y}) y el reproductor no se cerró` }
+  if (enAtras) return { estado: 'fallo', motivo: enAtras.dedo?.js ? 'un click por JavaScript en la flecha no cerró el reproductor' : `el toque cayó en la flecha (${enAtras.dedo?.x},${enAtras.dedo?.y}) y el reproductor no se cerró` }
   const tapada = intentos.find(i => i.clase === 'tapada')
   if (tapada) return { estado: 'fallo', motivo: `la flecha está tapada: en su centro la página tiene ${tapada.golpe?.encima ?? '?'}` }
   const fuera = intentos.find(i => i.clase === 'fuera')

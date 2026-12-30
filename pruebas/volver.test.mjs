@@ -41,6 +41,7 @@ test('veredicto: dedo en la flecha sin efecto o flecha tapada = fallo de la app,
   const v = veredictoVolver([{ n: 1, clase: 'tarde' }, { n: 2, clase: 'en_atras_sin_efecto', dedo: { x: 350, y: 37 } }])
   assert.equal(v.estado, 'fallo'); assert.match(v.motivo, /cayó en la flecha \(350,37\)/)
   assert.equal(veredictoVolver([{ n: 1, clase: 'tapada', golpe: { encima: 'div' } }]).estado, 'fallo')
+  assert.match(veredictoVolver([{ n: 1, clase: 'fuera' }, { n: 2, clase: 'en_atras_sin_efecto', dedo: { js: true } }]).motivo, /click por JavaScript en la flecha no cerró/)
 })
 
 test('veredicto: solo tarde / fuera / sin toque = no verificable (simulador), con la latencia peor', () => {

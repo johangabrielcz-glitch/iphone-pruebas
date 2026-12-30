@@ -53,7 +53,9 @@ async function manejar(m, u, b) {
     if (!texto || sinEventos) {
       if (!b) return mal(404, 'no such element', 'sin caja')
       await page.touchscreen.tap(b.x + b.width / 2, b.y + b.height / 2 + (sinEventos ? 0 : Number(process.env.FALSO_DESVIO_Y || 0)))
-    } else await h.tap({ timeout: 5000 })
+    } else if (await h.evaluate(e => e.isConnected).catch(() => false)) await h.tap({ timeout: 5000 })
+    // Appium toca el elemento NATIVO con ese texto: si la página repintó el botón mientras tanto, el dedo cae donde estaba.
+    else if (b) await page.touchscreen.tap(b.x + b.width / 2, b.y + b.height / 2)
     if (mudo) await new Promise(r => setTimeout(r, 35_000))
     return ok(null)
   }

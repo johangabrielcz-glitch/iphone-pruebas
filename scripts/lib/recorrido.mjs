@@ -307,6 +307,16 @@ export async function recorrido(ctx) {
         if (!it.controles) continue
       }
       it.golpe = await s.js(P.golpeAtras).catch(() => null)
+      // El dedo de Appium cayó fuera de una flecha que sí recibe toques (y ese toque escondió los controles): con la flecha otra vez en
+      // pantalla, un click por JavaScript dice si la app cierra cuando se la alcanza. Queda como aviso, no como ok.
+      if (intentos[i - 2]?.clase === 'fuera') {
+        const clic = await s.js(c => { const b = document.querySelector(c); if (b) b.click(); return !!b }, ATRAS).catch(() => false)
+        it.clicJs = clic ? 'no cerró' : 'sin flecha en pantalla'
+        if (clic && await esperar(s, () => !window.__cz.ctl.ver.value, { ms: 6_000 })) { gesto = 'js'; it.clicJs = 'cerró' }
+        it.clase = gesto ? 'cerro' : 'en_atras_sin_efecto'
+        if (!gesto && clic) it.dedo = { js: true }
+        break
+      }
       const ta = await s.js(P.registrarToques).catch(() => null)
       try { await s.click(await s.elemento(ATRAS)); it.atras = 'tocado' } catch (e) { it.atras = String(e?.message ?? e).slice(0, 120) }
       const cerro = it.atras === 'tocado' && !!(await esperar(s, () => !window.__cz.ctl.ver.value, { ms: 6_000 }))
@@ -318,13 +328,7 @@ export async function recorrido(ctx) {
       if (cerro) { gesto = 'nativo'; break }
       // Si el dedo cayó en la flecha y no cerró, o la flecha está tapada, es de la app: un click por JavaScript lo taparía.
       if (it.clase === 'en_atras_sin_efecto' || it.clase === 'tapada') break
-      if (it.atras !== 'tocado') continue
-      // Llegó tarde o no llegó: el siguiente intento pausa y vuelve a tocar con el dedo (un click por JavaScript aquí taparía eso).
-      if (it.clase !== 'fuera' && i < 4) continue
-      // El dedo cayó fuera de una flecha que sí recibe toques (coordenadas de Appium): un click por JavaScript, y queda apuntado.
-      const clic = await s.js(c => { const b = document.querySelector(c); if (b) b.click(); return !!b }, ATRAS).catch(() => false)
-      it.clicJs = clic ? 'no cerró' : 'sin flecha en pantalla'
-      if (clic && await esperar(s, () => !window.__cz.ctl.ver.value, { ms: 6_000 })) { gesto = 'js'; it.clicJs = 'cerró' }
+      // Llegó tarde o no llegó: el siguiente intento pausa y vuelve a tocar con el dedo. Cayó fuera: el siguiente prueba por JavaScript.
     }
     await s.js(P.quitarPuntoLibre).catch(() => {})
     await dormir(800)
