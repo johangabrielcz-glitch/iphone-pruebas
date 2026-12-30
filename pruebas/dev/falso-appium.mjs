@@ -7,7 +7,7 @@ import { createRequire } from 'node:module'
 const puerto = Number(process.argv[process.argv.indexOf('--port') + 1] || 4723)
 const require = createRequire(`${process.env.PLAYWRIGHT_DIR}/package.json`)
 const { webkit, chromium, devices } = require('playwright')
-let nav, ctx, page, handles = new Map(), n = 0, vecesMudo = 0
+let nav, ctx, page, handles = new Map(), n = 0, vecesMudo = 0, navegaciones = 0, cargando = null
 const ok = value => ({ estado: 200, cuerpo: { value } })
 const mal = (estado, error, message) => ({ estado, cuerpo: { value: { error, message } } })
 const lee = req => new Promise(r => { let c = ''; req.on('data', d => (c += d)); req.on('end', () => r(c ? JSON.parse(c) : {})) })
@@ -25,9 +25,20 @@ async function manejar(m, u, b) {
   if (!r) return mal(404, 'unknown command', u)
   const ruta = r[1] || ''
   if (m === 'DELETE' && ruta === '') { await nav?.close(); return ok(null) }
-  if (m === 'POST' && ruta === '/url') { await page.goto(b.url); return ok(null) }
+  // FALSO_CARGA_MS: como el Mac Intel del 29-dic (21:42): la navegación contesta enseguida pero Safari tarda N ms en empezar a
+  // cargar (se queda en about:blank) y, mientras, toda lectura por WebDriver se queda esperando a la carga.
+  if (m === 'POST' && ruta === '/url') {
+    const espera = Number(process.env.FALSO_CARGA_MS || 0)
+    if (!espera || navegaciones++) { await page.goto(b.url); return ok(null) }
+    cargando = new Promise(r => setTimeout(r, espera)).then(() => page.goto(b.url)).catch(() => {}).finally(() => { cargando = null })
+    return ok(null)
+  }
   if (m === 'GET' && ruta === '/url') return ok(page.url())
+  if (m === 'GET' && ruta === '/contexts') return ok([{ id: 'NATIVE_APP' }, { id: 'WEBVIEW_1', url: page.url(), title: await page.title().catch(() => '') }])
+  if (m === 'GET' && ruta === '/context') return ok('WEBVIEW_1')
+  if (m === 'POST' && ruta === '/context') return ok(null)
   if (m === 'POST' && ruta === '/execute/sync') {
+    if (cargando) await cargando
     try { return ok(await page.evaluate(({ script, args }) => new Function(script).apply(null, args), b)) } catch (e) { return mal(500, 'javascript error', String(e.message).slice(0, 200)) }
   }
   if (m === 'POST' && ruta === '/element') {

@@ -7,6 +7,8 @@ import * as P from './pagina.mjs'
 import { girar, clasificarGiro, reanudarYComprobar } from './giro.mjs'
 import { ordenarCandidatas, bastantes, elegirRespuesta, juzgarArranque } from './arranque.mjs'
 import { clasificarToqueVolver, hayQuePausar, veredictoVolver, textoToque } from './volver.mjs'
+import { abrirPwa } from './abrir.mjs'
+import { cerrarGlobo } from './globos.mjs'
 
 const dormir = ms => new Promise(r => setTimeout(r, ms))
 
@@ -46,6 +48,9 @@ export async function tocar(s, css, { efecto, ms = 5_000, args = [], sinRespuest
 
 /** Un error de paso que NO es un fallo de la app: el simulador no pudo comprobarlo, o no hacía falta. */
 const noVerificable = (mensaje, detalle) => Object.assign(new Error(mensaje), { noVerificable: true, detalle })
+/** Lo del arranque de la página que va al detalle del paso (lo entero, en R.abrir). */
+const resumenAbrir = d => ({ cargaMs: d.ms, primeraRespuestaMs: d.primeraRespuestaMs, enLaAppMs: d.enNuestraMs, lecturasSinRespuesta: d.colgadas || undefined,
+  cambioContexto: d.cambioContexto || undefined, renavegado: d.renavegado || undefined, ultima: d.ultimo || undefined })
 const saltado = (mensaje, detalle) => Object.assign(new Error(mensaje), { saltado: true, detalle })
 
 export async function recorrido(ctx) {
@@ -54,18 +59,27 @@ export async function recorrido(ctx) {
   const lento = !!cfg.simLento // Mac Intel: simulador por software, todo va varias veces más lento
   const umbral = cfg.umbralArranqueMs || 30_000
   const umbralS = Math.round(umbral / 1000)
+  // Globo nativo de Safari encima de la página (lib/globos.mjs): se mira antes de los toques importantes hasta cerrarlo una vez.
+  R.globos = R.globos || []
+  const quitarGlobo = async momento => {
+    if (!ctx.wdaUrl || R.globos.some(g => g.cerrado) || R.globos.length >= 4) return
+    const g = await cerrarGlobo({ base: ctx.wdaUrl, plazoMs: lento ? 30_000 : 15_000 })
+    if (g.visto || !R.globos.length) { R.globos.push({ momento, ...g }); guardar?.() }
+    if (g.visto) log(`  globo de Safari (${momento}): ${g.cerrado ? 'cerrado con su X' : g.motivo}${g.texto ? ` «${g.texto.slice(0, 60)}»` : ''} (${Math.round(g.ms / 1000)} s)`)
+  }
 
   // ───── 1. Abrir la PWA ─────
+  // lib/abrir.mjs: plazo por tiempo (240 s en Intel), cada lectura con el suyo, y apuntado qué página tiene enganchada WebDriver.
   await paso('abrir la PWA en Safari', async () => {
-    await s.ir(`${cfg.url}/?standalone=1`)
-    const ok = await esperar(s, () => !!window.__cz && !!window.__cz.ctl, { ms: 45_000, cada: 1000 })
-    if (!ok) throw new Error('la app no arrancó (no hay window.__cz) en 45 s')
+    let carga
+    try { carga = await abrirPwa({ s, url: `${cfg.url}/?standalone=1`, lento, log }) } catch (e) { R.abrir = e.detalle ?? null; throw Object.assign(e, { detalle: e.detalle && resumenAbrir(e.detalle) }) }
+    R.abrir = carga
     await s.js(P.instalarHooks)
     const e = await s.js(P.estadoApp)
     R.navegador = { ua: e.ua, hlsNativo: e.hlsNativo, standalone: e.standalone, viewport: e.viewport }
     await captura('01-arranque')
-    return { fase: e.fase, hlsNativo: e.hlsNativo, viewport: e.viewport }
-  }, { critico: true, presupuestoMs: 180_000 })
+    return { fase: e.fase, hlsNativo: e.hlsNativo, viewport: e.viewport, ...resumenAbrir(carga) }
+  }, { critico: true, presupuestoMs: lento ? 330_000 : 180_000 })
   // El motivo de existir de esta prueba: el Safari de iPhone reproduce HLS por sí solo (en Linux, WebKit no).
   await paso('Safari con reproductor HLS nativo', async () => {
     if (!R.navegador?.hlsNativo) {
@@ -80,6 +94,7 @@ export async function recorrido(ctx) {
     const fase = await esperar(s, () => { const f = window.__cz.ctl.sesion.fase.value; return f !== 'CARGANDO' ? f : null }, { ms: 30_000 })
     if (fase === 'DENTRO') return { yaDentro: true }
     if (!cfg.usuario || !cfg.clave) throw new Error('faltan los secretos CZPLAY_USUARIO / CZPLAY_CLAVE')
+    await quitarGlobo('antes de entrar')
     // «Entrar» de la portada abre el formulario si aún no se ve.
     if (!(await s.js(() => !!document.querySelector('input[aria-label="Usuario"]')))) {
       if (await s.js(P.marcarBoton, 'Entrar', 'entrar0')) await tocar(s, '[data-jt="entrar0"]', { efecto: () => !!document.querySelector('input[aria-label="Usuario"]') })
@@ -139,6 +154,7 @@ export async function recorrido(ctx) {
     const hay = await esperar(s, () => { const hay = Array.prototype.some.call(document.querySelectorAll('button'), b => (b.textContent || '').trim() === 'Ver' && !b.disabled); return hay }, { ms: 30_000, cada: 700 })
     if (!hay) throw new Error('el botón «Ver» no apareció en la ficha (30 s)')
     await captura(`${etiqueta}-ficha`)
+    await quitarGlobo(`antes de «Ver» (${etiqueta})`)
     await s.js(P.marcarBoton, 'Ver', 'ver')
     await s.js(P.marcarArranque).catch(() => {}) // la página apunta sus propios tiempos (sondear por WebDriver es lento)
     const t0 = Date.now()

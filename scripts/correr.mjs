@@ -211,6 +211,7 @@ const capacidades = ({ prebuilt = false, wdaUrl = null } = {}) => ({
   'appium:safariAllowPopups': true,
   'appium:safariIgnoreFraudWarning': true,
   'appium:showSafariConsoleLog': true,  // activa el registro `safariConsole`
+  'appium:fullContextList': true,       // GET /contexts con la URL y el título de cada página: el paso 2 ve cuál tiene enganchada (lib/abrir.mjs)
   'appium:webviewConnectTimeout': 45_000,
   'appium:wdaLaunchTimeout': 360_000,
   'appium:wdaConnectionTimeout': 360_000,
@@ -307,6 +308,9 @@ function resumen() {
   if (R.wdaArranque) l.push(`Arranque de WDA (lanzado por el guion): ${R.wdaArranque.resumen}`, '')
   if (R.appium) l.push(`Appium: ${R.appium.listo ? `contestó a los ${Math.round(R.appium.ms / 1000)} s` : `no contestó (${R.appium.fin ?? '?'}, ${R.appium.ms != null ? Math.round(R.appium.ms / 1000) : '?'} s de ${R.appium.plazoS ?? '?'} s; ${R.appium.vivo ? 'proceso vivo' : 'proceso muerto'})`}`, '')
   if (R.entorno) l.push(`Xcode activo: ${R.entorno.xcode || `? (${R.entorno.xcodeError || 'sin respuesta'})`}${R.entorno.instalados?.length ? ` · instalados: ${R.entorno.instalados.join(', ')}` : ''}`, '')
+  if (R.abrir) l.push(`Carga de la PWA: ${R.abrir.enNuestraMs != null ? `la página de la app respondió a los ${Math.round(R.abrir.enNuestraMs / 1000)} s` : 'la página de la app nunca respondió'}${R.abrir.colgadas ? ` · ${R.abrir.colgadas} lecturas de WebDriver sin respuesta` : ''}${R.abrir.cambioContexto ? ` · cambio de contexto a ${R.abrir.cambioContexto.a} (${R.abrir.cambioContexto.ok ? 'hecho' : 'falló'})` : ''}${R.abrir.renavegado ? ' · se navegó otra vez' : ''}`, '')
+  const globo = R.globos?.find(g => g.visto)
+  if (globo) l.push(`Globo de Safari: ${globo.cerrado ? 'cerrado con su X' : `no se pudo cerrar (${globo.motivo})`} ${globo.momento}${globo.texto ? ` — «${globo.texto.slice(0, 80)}»` : ''}`, '')
   if (R.navegador) l.push(`Safari: ${R.navegador.ua.replace(/^Mozilla\/5.0 /, '')} · HLS nativo: \`${R.navegador.hlsNativo || 'no'}\``, '')
   l.push(`Tope del recorrido: ${R.tiempo.topeRecorridoS} s (${R.tiempo.por}) · umbral de arranque: ${R.umbralArranque.s} s (${R.umbralArranque.motivo})`, '')
   const icono = { ok: '✅', fallo: '❌', aviso: '⚠️ aviso:', no_verificable: '❔ no verificable en este simulador:', saltado: '⏭️ saltado:' }
@@ -386,6 +390,8 @@ async function main() {
         await arrancarAppium({ hasta: hasta1, cancelado: () => terminando || !!ctl?.abandonado })
         sesion = await crearSesion({ hasta: hasta1, cancelado: () => terminando || !!ctl?.abandonado })
         ctx.s = sesion; sesionActual = sesion
+        // WDA, para tocar globos nativos de Safari (lib/globos.mjs). El que lanzó el guion, o el de Appium (puerto 8100 por defecto).
+        ctx.wdaUrl = env.WDA_GLOBOS_URL || (wdaPropio?.ok ? wdaPropio.url : (cfg.simulado ? null : 'http://127.0.0.1:8100'))
         const c = sesion.capacidades || {}
         R.simulador = { ...R.simulador, plataforma: c.platformVersion || null, dispositivo: c.deviceName || R.simulador.dispositivo, navegador: c.browserName || null }
         return { sesion: 'ok' }

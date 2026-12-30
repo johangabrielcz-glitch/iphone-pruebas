@@ -37,10 +37,17 @@ export class Sesion {
   url() { return this.req('GET', '/url') }
 
   /** Ejecuta una función en la página. La función debe ser autocontenida (se manda como texto). */
-  js(fn, ...args) {
+  js(fn, ...args) { return this.jsPlazo(60_000, fn, ...args) }
+  /** Lo mismo con su propio plazo (lib/abrir.mjs: una lectura colgada mientras Safari carga no debe comerse toda la espera). */
+  jsPlazo(plazoMs, fn, ...args) {
     const script = typeof fn === 'function' ? `return (${fn.toString()}).apply(null, arguments);` : String(fn)
-    return this.req('POST', '/execute/sync', { script, args }, 60_000)
+    return this.req('POST', '/execute/sync', { script, args }, plazoMs)
   }
+
+  /** Contextos de Appium (NATIVE_APP y un WEBVIEW_… por página de Safari). Con `appium:fullContextList`, objetos con url y title. */
+  contextos(plazoMs = 30_000) { return this.req('GET', '/contexts', undefined, plazoMs) }
+  contexto(plazoMs = 30_000) { return this.req('GET', '/context', undefined, plazoMs) }
+  cambiarContexto(nombre, plazoMs = 30_000) { return this.req('POST', '/context', { name: nombre }, plazoMs) }
 
   async elemento(css) {
     const r = await this.req('POST', '/element', { using: 'css selector', value: css }, 30_000)

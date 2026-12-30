@@ -22,7 +22,12 @@ pasos de puesta en marcha en [`para-johan/PASOS.md`](para-johan/PASOS.md).
    abre **Safari** con `appium:webDriverAgentUrl`: Appium solo se conecta. Sin WDA compilado, Appium lo compila él (plazo 15 min).
    `WDA_LANZAR=0` vuelve al modo de antes (Appium lanza WDA con `usePrebuiltWDA`).
 3. Recorrido contra producción, con la cuenta de prueba:
-   1. abre la PWA (`/?standalone=1`) y comprueba que ese Safari reproduce HLS nativo;
+   1. abre la PWA (`/?standalone=1`) y comprueba que ese Safari reproduce HLS nativo. La espera es por tiempo (240 s en Intel,
+      75 s en Apple Silicon) y cada lectura tiene su plazo, porque en el Mac Intel del 29-dic Safari tardó 73 s en empezar a cargar
+      y la primera lectura por WebDriver se quedó colgada 65 s (`scripts/lib/abrir.mjs`). Cada sondeo apunta qué página tiene
+      enganchada WebDriver (URL, readyState). Si se queda quieta en otro sitio, mira los contextos de Appium y cambia al de la app,
+      o navega una vez más (todo en `abrir` del resultado). Si sale un globo nativo de Safari («View Bookmarks, Share Menu…»), se
+      cierra tocando su X por WDA (`scripts/lib/globos.mjs`, en `globos`);
    2. entra con usuario y contraseña (los secretos);
    3. busca películas **con audio latino** como las elegiría un usuario mirando la ficha: primero «Listo para ver» sin «En latino
       puede tardar» (la app pone LISTA tras pedir desde ese mismo iPhone la lista y el primer trozo de cada opción), Tarda solo de reserva;
@@ -112,6 +117,8 @@ scripts/lib/lanzar-wda.mjs     lanza el WDA compilado y espera al 8100, relanzan
 scripts/correr.mjs             orquesta Appium + video + recorrido y escribe los resultados
 scripts/lib/recorrido.mjs      el recorrido (pasos)
 scripts/lib/pagina.mjs         funciones que corren DENTRO de la página
+scripts/lib/abrir.mjs          paso «abrir la PWA»: espera por tiempo, qué página tiene WebDriver, contextos
+scripts/lib/globos.mjs         cierra los globos nativos de Safari (TipKit) tocando su X por WDA
 scripts/lib/webdriver.mjs      cliente W3C mínimo (sin dependencias)
 scripts/lib/limpiar.mjs        quita secretos de lo que se guarda
 scripts/lib/anotaciones.mjs    las anotaciones públicas de la corrida (::notice/::error)
