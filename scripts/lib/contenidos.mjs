@@ -92,7 +92,7 @@ export function juzgarSostenido({ reproducidoS, saltos = [], ritmo = null, minS,
   if (saltos.length) {
     const s = saltos[0]
     const msj = `el tiempo retrocedió ${saltos.length} vez/veces (de ${s.de} s a ${s.a} s a los ${Math.round(s.msDesdeBase / 100) / 10} s): el video se repite`
-    return es247 ? { estado: 'fallo', quien: 'app', mensaje: msj } : { estado: 'aviso', mensaje: msj }
+    return es247 ? { estado: 'fallo', quien: 'app', mensaje: msj } : { estado: 'aviso', mensaje: `${msj} (en una señal en vivo puede ser un salto de la línea de tiempo del propio canal y no una repetición)` }
   }
   // Llegó a 5 s y se paró: la señal es inestable (se corta), no una repetición de la app.
   if (reproducidoS < minS) return { estado: 'fallo', quien: 'fuente', mensaje: `el video llegó a 5 s pero no se mantuvo: solo ${reproducidoS} s de reproducción en la observación (mínimo ${minS} s): la señal se corta` }

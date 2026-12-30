@@ -12,6 +12,7 @@
 //   #sin-sig           el reproductor no ofrece «Siguiente capítulo»: fallo
 //   #serie-sin-fuente  la serie preferida no tiene fuente: se salta a otra
 //   #sig-roto          el botón «Siguiente capítulo» no hace nada: fallo
+//   #reajuste247       el 24/7 de Big Bang arranca en el segundo 30 y al 1,2 s se reajusta al 2 (como un punto «al aire» corregido): NO es fallo
 // Como la PWA: los controles se esconden a los 4 s si el video avanza, un toque fuera los saca o los quita, y en el PRIMER «Ver»
 // (salvo con #sin-pregunta en la dirección) sale la pregunta de idioma centrada, que se come los toques de su cuadro.
 const sig = v => ({ value: v })
@@ -88,7 +89,12 @@ ctl.verCanal = c => {
   pintar()
   if (cae) return
   // #bucle247: el 24/7 de Big Bang se repite (clip de 6 s en bucle): el tiempo retrocede.
-  if (es247 && /bucle247/.test(H) && c.id === 'cz247:tt0898266') reproducir('medios/corto.mp4', true); else reproducir()
+  if (es247 && /bucle247/.test(H) && c.id === 'cz247:tt0898266') reproducir('medios/corto.mp4', true)
+  else if (es247 && /reajuste247/.test(H) && c.id === 'cz247:tt0898266') {
+    reproducir()
+    video.addEventListener('loadedmetadata', () => { video.currentTime = 30 }, { once: true })
+    video.addEventListener('playing', () => setTimeout(() => { video.currentTime = 2 }, 1200), { once: true })
+  } else reproducir()
 }
 ctl.siguienteCapitulo = () => {
   const v = ctl.ver.value; if (!v || !v.titulo || /sig-roto/.test(H)) return

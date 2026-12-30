@@ -120,7 +120,7 @@ export async function pasosContenidos(ctx, h) {
     const cinco = a?.cinco ?? null
     const audioVerificable = v?.bytesAudio != null
     const audio = !!v && !v.muted && v.vol > 0 && (!audioVerificable || v.bytesAudio > 0)
-    Object.assign(m, { primerAvanceMs: a?.primer ?? null, cincoSegundosMs: cinco, medida: a ? `página (desde el ${a.desde})` : 'sin medida', reproducidoS: a?.reproducidoS ?? 0, final: v, sesion: ses, audio, audioVerificable, estadoVer: ver, serie: serie.slice(-40) })
+    Object.assign(m, { primerAvanceMs: a?.primer ?? null, cincoSegundosMs: cinco, medida: a ? `página (desde el ${a.desde})` : 'sin medida', reproducidoS: a?.reproducidoS ?? 0, avance: a ? { base: a.base, tUltimo: a.tUltimo, saltos: a.saltos, adelantos: a.adelantos, seeks: a.seeks, muestras: a.muestras } : null, final: v, sesion: ses, audio, audioVerificable, estadoVer: ver, serie: serie.slice(-40) })
     if (pregunta) m.pregunta = { ms: a?.pregunta ?? pregunta.msSondeo, texto: pregunta.texto, opciones: pregunta.opciones, eleccion: pregunta.eleccion, gesto: pregunta.gesto, respuestaMs: pregunta.gesto ? (a?.respuesta ?? pregunta.respondidaSondeoMs) : null, otraVez: pregunta.otraVez ?? null, errorRespuesta: pregunta.errorRespuesta ?? null }
     const clasif = clasificarIntento({ cinco, umbral, audio, ses, pideToque: !!ver?.pideToque, video: v, empezo: !!a?.empezo, agotadoPagina: !!ver?.agotado, preguntaIdioma: !!pregunta && cinco == null, bloqueo: ver?.bloqueo ?? null })
     await captura(clasif.clase === 'ok' ? `${etiqueta}-reproduciendo` : `${etiqueta}-sin-arrancar`)
@@ -142,8 +142,10 @@ export async function pasosContenidos(ctx, h) {
         await dormir(1000)
       }
       v = await s.js(P.video).catch(() => v)
-      m.observado = { reproducidoS: a?.reproducidoS ?? 0, paredS: a?.paredS ?? null, ritmo: a?.ritmo ?? null, saltos: a?.saltos ?? [], seeks: a?.seeks ?? 0, muestras: a?.muestras ?? [], tFinal: v?.t ?? null }
-      const j = juzgarSostenido({ reproducidoS: a?.reproducidoS ?? 0, saltos: a?.saltos ?? [], ritmo: a?.ritmo ?? null, minS: Math.min(observarS, 10), es247 })
+      // Un reajuste del punto al arrancar (antes de los 5 s) se apunta pero no se juzga; lo que retrocede después sí.
+      const saltos = (a?.saltos ?? []).filter(x => x.despuesDeCinco), saltosInicio = (a?.saltos ?? []).filter(x => !x.despuesDeCinco)
+      m.observado = { reproducidoS: a?.reproducidoS ?? 0, paredS: a?.paredS ?? null, ritmo: a?.ritmo ?? null, saltos, saltosInicio, adelantos: a?.adelantos ?? 0, seeks: a?.seeks ?? 0, muestras: a?.muestras ?? [], tFinal: v?.t ?? null }
+      const j = juzgarSostenido({ reproducidoS: a?.reproducidoS ?? 0, saltos, ritmo: a?.ritmo ?? null, minS: Math.min(observarS, 10), es247 })
       if (j.estado === 'fallo') return { clase: j.quien === 'fuente' ? 'fuente' : 'app', firme: j.quien !== 'fuente', motivo: j.mensaje, m }
       if (j.estado === 'aviso') aviso = `${aviso ? aviso + ' · ' : ''}${j.mensaje}`
     }
@@ -151,7 +153,9 @@ export async function pasosContenidos(ctx, h) {
   }
 
   /** Junta lo que dejaron los candidatos para el detalle del paso. */
-  const detalle = (d, intentos) => ({ ...(d.ganador ? d.ganador.m : {}), candidatos: intentos.map(i => ({ nombre: i.nombre, clase: i.clase, motivo: i.motivo, aviso: i.aviso ?? undefined })) })
+  // Lo del candidato que sirvió va al nivel de arriba; de los que no, lo justo para entender por qué (series de t, avance y estado de la sesión).
+  const resumenIntento = m => m && { cincoSegundosMs: m.cincoSegundosMs, primerAvanceMs: m.primerAvanceMs, reproducidoS: m.reproducidoS, avance: m.avance, sesion: m.sesion, final: m.final && { t: m.final.t, rs: m.final.rs, ns: m.final.ns, err: m.final.err, pausado: m.final.pausado, ancho: m.final.ancho }, serie: m.serie?.slice(-14), observado: m.observado && { ...m.observado, muestras: undefined } }
+  const detalle = (d, intentos) => ({ ...(d.ganador ? d.ganador.m : {}), candidatos: intentos.map(i => ({ nombre: i.nombre, clase: i.clase, motivo: i.motivo, aviso: i.aviso ?? undefined, ...(i.clase !== 'ok' ? { m: resumenIntento(i.m) } : {}) })) })
   const cerrarPaso = (d, intentos, textoOk) => {
     const det = detalle(d, intentos)
     if (d.estado === 'fallo') throw Object.assign(new Error(d.mensaje), { detalle: det })

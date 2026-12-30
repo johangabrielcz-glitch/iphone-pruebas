@@ -459,13 +459,15 @@ export function lineaReproductor() {
 }
 
 /**
- * Mide el avance del <video> DESDE LA PÁGINA, en tiempo de reproducción (no en el currentTime absoluto: un canal en vivo o un
- * capítulo con punto de retoma no empiezan en 0). La base es el currentTime del primer `playing` tras marcar; «5 s» = base + 5.
- * También apunta cada salto hacia atrás de más de 1 s (un bucle o una repetición: el 29-dic Big Bang 24/7 volvía a empezar),
- * las muestras (~1 por segundo) y los toques (el primero, `toque`, es el que abrió el contenido).
+ * Mide el avance del <video> DESDE LA PÁGINA, en tiempo de reproducción y no en el currentTime absoluto (un canal en vivo o un
+ * capítulo con punto de retoma no empiezan en 0, y un 24/7 puede reajustar su punto al arrancar). `progreso` suma los avances
+ * normales entre dos `timeupdate` (más de 0 y menos de 2,5 s): los saltos, hacia atrás o hacia delante, no cuentan como avance.
+ * «5 s» = 5 s de progreso desde el primer `playing` tras marcar. Cada salto hacia atrás de más de 1 s (un bucle o una repetición: el
+ * 29-dic Big Bang 24/7 volvía a empezar) queda apuntado con si ocurrió antes o después de los 5 s; las muestras (~1 por segundo);
+ * y los toques (el primero, `toque`, es el que abrió el contenido).
  */
 export function marcarAvance() {
-  window.__avance = { t0: performance.now(), toque: null, base: null, baseWall: null, srcBase: null, primer: null, cinco: null, ultimoT: null, maxT: null, ultimoWall: null, saltos: [], muestras: [], seeks: 0, pregunta: null, esperaRespuesta: false, respuesta: null }
+  window.__avance = { t0: performance.now(), toque: null, base: null, baseWall: null, srcBase: null, primer: null, cinco: null, ultimoT: null, maxT: null, ultimoWall: null, progreso: 0, adelantos: 0, saltos: [], muestras: [], seeks: 0, pregunta: null, esperaRespuesta: false, respuesta: null }
   if (!window.__avanceOido) {
     window.__avanceOido = true
     const toque = () => {
@@ -486,38 +488,42 @@ export function marcarAvance() {
       const x = window.__avance, v = e.target
       if (!x || x.base != null || !v || typeof v.currentTime !== 'number') return
       x.base = v.currentTime; x.baseWall = performance.now(); x.srcBase = (v.currentSrc || '').slice(-40)
+      x.ultimoT = v.currentTime; x.ultimoWall = x.baseWall
     }, true)
     document.addEventListener('seeking', () => { const x = window.__avance; if (x && x.base != null) x.seeks++ }, true)
     document.addEventListener('timeupdate', e => {
       const x = window.__avance, v = e.target
       if (!x || x.base == null || !v || typeof v.currentTime !== 'number') return
       const t = v.currentTime, ahora = performance.now()
-      if (x.ultimoT != null && t < x.ultimoT - 1 && x.saltos.length < 20) x.saltos.push({ msDesdeBase: Math.round(ahora - x.baseWall), de: +x.ultimoT.toFixed(1), a: +t.toFixed(1) })
+      const dt = t - x.ultimoT
+      if (dt > 0 && dt < 2.5) x.progreso += dt
+      else if (dt <= -1) { if (x.saltos.length < 20) x.saltos.push({ msDesdeBase: Math.round(ahora - x.baseWall), de: +x.ultimoT.toFixed(1), a: +t.toFixed(1), despuesDeCinco: x.cinco != null }) }
+      else if (dt >= 2.5) x.adelantos++
       x.ultimoT = t; x.ultimoWall = ahora
       if (x.maxT == null || t > x.maxT) x.maxT = t
-      const d = t - x.base
-      if (x.primer == null && d > 0.5) x.primer = ahora
-      if (x.cinco == null && d >= 5) x.cinco = ahora
+      if (x.primer == null && x.progreso > 0.5) x.primer = ahora
+      if (x.cinco == null && x.progreso >= 5) x.cinco = ahora
       const m = x.muestras
-      if (!m.length || ahora - m[m.length - 1].w >= 1000) { m.push({ w: ahora, t: +t.toFixed(2) }); if (m.length > 120) m.shift() }
+      if (!m.length || ahora - m[m.length - 1].w >= 1000) { m.push({ w: ahora, t: +t.toFixed(2), p: +x.progreso.toFixed(2) }); if (m.length > 120) m.shift() }
     }, true)
   }
   return true
 }
-/** Lo medido desde marcarAvance: ms desde el toque a 0,5 s y 5 s de reproducción, lo reproducido, los saltos atrás y el ritmo. */
+/** Lo medido desde marcarAvance: ms desde el toque a 0,5 s y 5 s de reproducción, lo reproducido, los saltos y el ritmo. */
 export function leerAvance() {
   const a = window.__avance
   if (!a) return null
   const base = a.toque != null ? a.toque : a.t0
   const d = t => (t == null ? null : Math.round(t - base))
   const ahora = performance.now()
-  const reproducidoS = a.base != null && a.maxT != null ? +(a.maxT - a.base).toFixed(2) : 0
+  const reproducidoS = +a.progreso.toFixed(2)
   const pared = a.baseWall != null && a.ultimoWall != null ? (a.ultimoWall - a.baseWall) / 1000 : 0
   return {
     primer: d(a.primer), cinco: d(a.cinco), pregunta: d(a.pregunta), respuesta: d(a.respuesta), desde: a.toque != null ? 'toque' : 'marca',
-    empezo: a.base != null, base: a.base != null ? +a.base.toFixed(2) : null, reproducidoS, paredS: +pared.toFixed(2), ritmo: pared > 3 ? +(reproducidoS / pared).toFixed(2) : null,
-    saltos: a.saltos, seeks: a.seeks, hace: Math.round(ahora - (a.ultimoWall ?? a.t0)),
-    muestras: a.muestras.slice(-12).map(m => [Math.round(m.w - (a.baseWall ?? a.t0)), m.t]),
+    empezo: a.base != null, base: a.base != null ? +a.base.toFixed(2) : null, tUltimo: a.ultimoT != null ? +a.ultimoT.toFixed(2) : null, reproducidoS, paredS: +pared.toFixed(2),
+    ritmo: pared > 3 ? +(reproducidoS / pared).toFixed(2) : null,
+    saltos: a.saltos, adelantos: a.adelantos, seeks: a.seeks, hace: Math.round(ahora - (a.ultimoWall ?? a.t0)),
+    muestras: a.muestras.slice(-12).map(m => [Math.round(m.w - (a.baseWall ?? a.t0)), m.t, m.p]),
   }
 }
 /** El próximo toque es la respuesta a la pregunta de idioma. */
