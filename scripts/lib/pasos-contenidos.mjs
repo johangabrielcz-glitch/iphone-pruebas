@@ -16,6 +16,8 @@ import {
 } from './contenidos.mjs'
 
 const dormir = ms => new Promise(r => setTimeout(r, ms))
+/** Cuánto duran los controles del reproductor sostenidos por la prueba (la app los esconde a los 4 s; un toque de Appium tardó hasta 20 s). */
+const SOSTENER_MS = 60_000
 
 /**
  * `h` = lo que el recorrido ya tiene hecho: { esperar, tocar, volver, quitarGlobo, noVerificable, saltado }.
@@ -50,8 +52,16 @@ export async function pasosContenidos(ctx, h) {
       rastro.push(r)
       if (!(await s.js(c => !!document.querySelector(c), css).catch(() => false))) {
         r.punto = await s.js(P.marcarPuntoLibre, 'punto').catch(() => null)
-        try { await s.click(await s.elemento('[data-jt="punto"]')); r.toquePunto = 'ok' } catch (e) { r.toquePunto = String(e?.message ?? e).slice(0, 100) }
-        r.controles = !!(await esperar(s, c => !!document.querySelector(c), { ms: 3_000, cada: 250, args: [css] }))
+        // Los controles se esconden a los 4 s y el toque de Appium en el simulador lento tarda más que eso (ver P.sostenerControles).
+        await s.js(P.sostenerControles, true, SOSTENER_MS).catch(() => {})
+        try {
+          try { await s.click(await s.elemento('[data-jt="punto"]')); r.toquePunto = 'ok' } catch (e) { r.toquePunto = String(e?.message ?? e).slice(0, 100) }
+          r.controles = !!(await esperar(s, c => !!document.querySelector(c), { ms: 3_000, cada: 250, args: [css] }))
+          // Que la app haya programado ya su temporizador de esconder (lo hace en un efecto, después de pintar) antes de soltar.
+          if (r.controles) await esperar(s, P.controlesSostenidos, { ms: 1_500, cada: 150 })
+        } finally {
+          r.sostenidos = await s.js(P.sostenerControles, false).catch(() => null)
+        }
         if (!r.controles) continue
       }
       await s.js(P.marcarAvance).catch(() => {})

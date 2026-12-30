@@ -138,6 +138,36 @@ export function marcarPuntoLibre(marca) {
 export function quitarPuntoLibre() { const p = document.getElementById('jt-punto-libre'); if (p) p.remove(); return true }
 
 /**
+ * Sostiene los controles del reproductor mientras la prueba llega a tocarlos (30-dic, corrida 52704604580). La PWA los esconde
+ * 4 s después del toque que los saca (`setTimeout(…, 4_000)` en Reproductor.tsx); una persona toca el botón en un segundo,
+ * pero en el simulador cada toque de Appium tardó de 4 a 20 s en llegar, así que el botón ya no estaba (stale element) y el
+ * paso daba por roto un «Siguiente capítulo» que funciona. Con `activo`, los temporizadores de EXACTAMENTE 4000 ms que la página
+ * programe a partir de ahora duran `ms`; sin `activo`, se restaura `setTimeout` y devuelve cuántos se alargaron. Se activa solo
+ * entre el toque que saca los controles y el momento en que aparecen: el toque del botón ya va con el setTimeout original, y
+ * ese toque llama a `tocar()` de la app, que vuelve a programar el de 4 s normal.
+ */
+export function sostenerControles(activo, ms) {
+  const w = window
+  if (activo) {
+    if (!w.__jtSetTimeout) {
+      const orig = w.setTimeout
+      w.__jtSetTimeout = orig
+      w.__jtSostenidos = 0
+      w.setTimeout = function (f, t, ...a) {
+        if (t === 4000) { w.__jtSostenidos++; t = ms || 60000 }
+        return orig.call(w, f, t, ...a)
+      }
+    }
+    return true
+  }
+  const orig = w.__jtSetTimeout
+  if (orig) { w.setTimeout = orig; delete w.__jtSetTimeout }
+  return w.__jtSostenidos || 0
+}
+/** Cuántos temporizadores de 4 s se alargaron desde el último `sostenerControles(true)`. */
+export function controlesSostenidos() { return window.__jtSostenidos || 0 }
+
+/**
  * Apunta en la página cada toque que llega (touchstart y click, en captura: antes que la app): dónde cayó, sobre qué, si la
  * flecha ATRAS estaba en pantalla en ese momento (y su caja) y si el toque cayó en ella. Es lo único que dice si un toque de
  * Appium llegó tarde, cayó fuera o cayó en la flecha (volver.mjs). Devuelve la hora de la página (performance.now) para leer
