@@ -78,6 +78,35 @@ test('WDA_LANZAR=0 y Appium muere a mitad de la sesión: NO se reintenta contra 
   assert.equal(r.intentosWda, 0)
 })
 
+test('Appium tarda en abrir su puerto (Mac Intel saturado del 29-dic): se le espera por tiempo y el paso sigue', async () => {
+  // 70 vueltas de 1 s con el bucle viejo serían el fallo; aquí el puerto se abre a los 4 s y la espera dura lo que haga falta
+  const r = await correr({ FALSO_WDA_GUION: 'ok', APPIUM_MINIMO_ARRANQUE: 'lento', APPIUM_MINIMO_TARDA_MS: '4000' })
+  assert.equal(r.R.appium.listo, true, r.stdout)
+  assert.ok(r.R.appium.ms >= 3_000, String(r.R.appium.ms))
+  // Intel: 240 s, recortado aquí por el tope de la prueba (LIMITE_MIN=3); en todo caso, más que los 60 s de antes
+  assert.ok(r.R.appium.plazoS > 60 && r.R.appium.plazoS <= 240, String(r.R.appium.plazoS))
+  assert.equal(r.caps.length, 1, 'llegó a pedir la sesión')
+  assert.match(readFileSync(join(r.d, 'salida', 'resumen.md'), 'utf8'), /Appium: contestó a los \d+ s/)
+})
+
+test('Appium vivo pero sin contestar: el paso falla al agotar el plazo y dice qué pasó (proceso vivo y cola del registro)', async () => {
+  const r = await correr({ APPIUM_MINIMO_ARRANQUE: 'mudo', APPIUM_ESPERA_S: '2' })
+  assert.equal(r.R.pasos[0].estado, 'fallo')
+  assert.match(r.R.pasos[0].error, /^Appium no contestó en 2 s: el proceso sigue vivo; su registro \(1 línea\) va por «\[Appium\] Attempting to load driver xcuitest\.\.\.»/)
+  assert.equal(r.R.appium.vivo, true)
+  assert.ok(r.R.appium.registro.cola.some(l => /Attempting to load driver/.test(l)))
+  assert.equal(r.caps.length, 0)
+  assert.match(readFileSync(join(r.d, 'salida', 'resumen.md'), 'utf8'), /Appium: no contestó \(plazo, \d+ s de 2 s; proceso vivo\)/)
+})
+
+test('Appium sale antes de abrir el puerto: el paso falla en el acto con su código', async () => {
+  const r = await correr({ APPIUM_MINIMO_ARRANQUE: 'morir' })
+  assert.equal(r.R.pasos[0].estado, 'fallo')
+  assert.match(r.R.pasos[0].error, /^Appium salió antes de contestar \(a los \d+ s\): el proceso salió con código 3/)
+  assert.ok(r.R.pasos[0].ms < 10_000, `no espera el plazo de 240 s (${r.R.pasos[0].ms} ms)`)
+  assert.equal(r.R.appium.codigo, 3)
+})
+
 test('el primer paso usa todo el tope del recorrido (no se guarda la reserva de los pasos que no podrían correr)', async () => {
   const r = await correr({ FALSO_WDA_GUION: 'mudo', LIMITE_MIN: '0.5', WDA_PLAZOS: JSON.stringify({ intentoMs: 60_000, extraMs: 1_000, minimoMs: 1_000, silencioMs: 500, intentos: 3 }) })
   // tope 30 s: paso 1 = 20 s de presupuesto; WDA sin margen de sesión (90 s en Intel) no llega a intentarlo
