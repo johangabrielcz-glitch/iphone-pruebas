@@ -6,6 +6,7 @@
 import * as P from './pagina.mjs'
 import { girar, clasificarGiro, reanudarYComprobar } from './giro.mjs'
 import { ordenarCandidatas, bastantes, elegirRespuesta, juzgarArranque } from './arranque.mjs'
+import { clasificarToqueVolver, hayQuePausar, veredictoVolver, textoToque } from './volver.mjs'
 
 const dormir = ms => new Promise(r => setTimeout(r, ms))
 
@@ -26,9 +27,16 @@ export async function esperar(s, fn, { ms = 10_000, cada = 500, args = [] } = {}
  * para Safari. Si la app no reaccionó, un click por JavaScript, y queda apuntado cuál hizo falta (`gesto`).
  * `efecto` es una función de la página que dice si el toque surtió efecto.
  */
-export async function tocar(s, css, { efecto, ms = 5_000, args = [] } = {}) {
+export async function tocar(s, css, { efecto, ms = 5_000, args = [], sinRespuesta = null } = {}) {
   const el = await s.elemento(css)
-  await s.click(el)
+  try { await s.click(el) } catch (e) {
+    // El toque se dio pero Appium no contestó a tiempo (29-dic, Intel: «Ver» abrió la película a los 9 s y la respuesta no llegó
+    // en 30 s porque Safari iba ahogado arrancando el video). Si hay con qué comprobarlo, manda lo que pasó en la página.
+    if (!(efecto && e?.codigo === 'plazo')) throw e
+    if (sinRespuesta) sinRespuesta.error = String(e.message).slice(0, 200)
+    if (await esperar(s, efecto, { ms: Math.max(ms, 30_000), args })) return 'nativo'
+    throw e
+  }
   if (!efecto) return 'nativo'
   if (await esperar(s, efecto, { ms, args })) return 'nativo'
   await s.js(sel => { const e = document.querySelector(sel); if (e) e.click() }, css)
@@ -136,7 +144,8 @@ export async function recorrido(ctx) {
     const t0 = Date.now()
     // Que el toque abra ESTA película (no basta con que haya algo abierto).
     const abreEsta = id => { const c = window.__cz.ctl; const v = c.ver.value, e = c.espera.value; return !!((v && v.titulo && v.titulo.id === id) || (e && e.titulo && e.titulo.id === id)) }
-    const gesto = await tocar(s, '[data-jt="ver"]', { efecto: abreEsta, args: [peli.id], ms: 6_000 })
+    const sinRespuesta = {}
+    const gesto = await tocar(s, '[data-jt="ver"]', { efecto: abreEsta, args: [peli.id], ms: 6_000, sinRespuesta })
     if (!gesto) throw Object.assign(new Error('el toque en «Ver» no abrió el reproductor ni con toque táctil ni con JavaScript'), { detalle: { pelicula: peli.titulo, cierreForzado } })
     // Medir hasta 15 s más que el umbral: lo que importa es llegar a 5 s de reproducción antes del umbral (30 s; 45 s en Intel).
     const margen = Math.max(45_000, umbral + 15_000)
@@ -189,7 +198,7 @@ export async function recorrido(ctx) {
     const audioVerificable = v.bytesAudio != null
     const audio = !v.muted && v.vol > 0 && (!audioVerificable || v.bytesAudio > 0)
     await captura(`${etiqueta}-reproduciendo`)
-    const m = { pelicula: peli.titulo, gesto, primerAvanceMs: primer, cincoSegundosMs: cinco, medida, sondeo, umbralMs: umbral, aToquesParaVer: aToques, final: v, fuente, audio, audioVerificable, estadoVer: ver, serie }
+    const m = { pelicula: peli.titulo, gesto, ...(sinRespuesta.error ? { toqueSinRespuesta: `abrió igual; Appium no contestó al toque: ${sinRespuesta.error}` } : {}), primerAvanceMs: primer, cincoSegundosMs: cinco, medida, sondeo, umbralMs: umbral, aToquesParaVer: aToques, final: v, fuente, audio, audioVerificable, estadoVer: ver, serie }
     if (cierreForzado) m.cierreForzado = cierreForzado
     if (pregunta) {
       // Con el reloj de la página si lo hubo (el sondeo por WebDriver la ve segundos tarde en el simulador).
@@ -269,35 +278,66 @@ export async function recorrido(ctx) {
   // FUERA del centro: la pregunta de idioma va centrada y se come los toques de su cuadro (29-dic: el toque en el centro cayó
   // en ella y los controles nunca salieron).
   const ATRAS = 'button[aria-label="ATRAS"]'
+  // La página apunta cada toque (P.registrarToques): así se sabe si el de la flecha llegó tarde, cayó fuera o cayó en ella y no
+  // cerró (volver.mjs). Si llegó tarde, desde el intento siguiente se pausa el video: con la PWA en pausa los controles no se
+  // esconden, y el toque llega con la flecha en pantalla (29-dic: en Intel cada toque tardaba 4-6 s; los controles viven 4 s).
   const volver = async nombre => {
     // Sin reproductor abierto (el «Ver» de antes se saltó o no llegó a abrirlo) no hay nada que comprobar aquí.
     if (!(await s.js(() => !!(window.__cz && window.__cz.ctl.ver.value)).catch(() => true))) throw saltado('no hay reproductor abierto que cerrar (el «Ver» anterior no lo abrió o se saltó)')
     const preguntaEnPantalla = await s.js(P.estadoVer).then(x => x.pregunta, () => null)
+    await s.js(P.registrarToques).catch(() => null)
     const intentos = []
-    let gesto = null
+    let gesto = null, pausa = null
     for (let i = 1; i <= 4 && !gesto; i++) {
       if (s.corte?.()) break
       const it = { n: i }
       intentos.push(it)
+      if (!pausa && hayQuePausar(intentos[i - 2])) {
+        const r = await s.js(P.pausarParaVolver).catch(() => null)
+        pausa = r == null ? 'no se pudo pausar' : r ? 'pausó el video para que los controles no se escondan' : 'el video ya estaba en pausa'
+        it.pausa = pausa
+      }
       if (!(await s.js(c => !!document.querySelector(c), ATRAS).catch(() => false))) {
         it.punto = await s.js(P.marcarPuntoLibre, 'punto').catch(() => null)
+        const tp = await s.js(P.registrarToques).catch(() => null)
         try { await s.click(await s.elemento('[data-jt="punto"]')); it.toque = 'ok' } catch (e) { it.toque = String(e?.message ?? e).slice(0, 120) }
         it.controles = !!(await esperar(s, c => !!document.querySelector(c), { ms: 4_000, cada: 300, args: [ATRAS] }))
+        // Cuánto tardó el toque en llegar a Safari desde que se decidió darlo (buscar el elemento + el toque de Appium).
+        if (tp != null) { const t1 = (await s.js(P.leerToques, tp).catch(() => [])).find(x => x.tipo === 'touchstart'); if (t1) it.latenciaMs = t1.t - tp }
         if (!it.controles) continue
       }
-      try { await s.click(await s.elemento(ATRAS)); it.atras = 'tocado' } catch (e) { it.atras = String(e?.message ?? e).slice(0, 120); continue }
-      if (await esperar(s, () => !window.__cz.ctl.ver.value, { ms: 6_000 })) { gesto = 'nativo'; break }
-      // El toque táctil llegó y no cerró: un click por JavaScript, y queda apuntado que hizo falta.
+      it.golpe = await s.js(P.golpeAtras).catch(() => null)
+      const ta = await s.js(P.registrarToques).catch(() => null)
+      try { await s.click(await s.elemento(ATRAS)); it.atras = 'tocado' } catch (e) { it.atras = String(e?.message ?? e).slice(0, 120) }
+      const cerro = it.atras === 'tocado' && !!(await esperar(s, () => !window.__cz.ctl.ver.value, { ms: 6_000 }))
+      const toques = ta != null ? await s.js(P.leerToques, ta).catch(() => []) : []
+      const dedo = toques.find(x => x.tipo === 'touchstart' && x.confiable !== false)
+      if (dedo) { it.dedo = { x: dedo.x, y: dedo.y, en: dedo.en, enAtras: dedo.enAtras, atras: dedo.atras }; if (ta != null) it.latenciaMs = dedo.t - ta }
+      // La flecha desapareció entre encontrarla y tocarla: los controles se escondieron (llegó tarde).
+      it.clase = it.atras !== 'tocado' && /stale element|no such element/i.test(it.atras) ? 'tarde' : clasificarToqueVolver({ toques, golpe: it.golpe, cerro })
+      if (cerro) { gesto = 'nativo'; break }
+      // Si el dedo cayó en la flecha y no cerró, o la flecha está tapada, es de la app: un click por JavaScript lo taparía.
+      if (it.clase === 'en_atras_sin_efecto' || it.clase === 'tapada') break
+      if (it.atras !== 'tocado') continue
+      // Llegó tarde o no llegó: el siguiente intento pausa y vuelve a tocar con el dedo (un click por JavaScript aquí taparía eso).
+      if (it.clase !== 'fuera' && i < 4) continue
+      // El dedo cayó fuera de una flecha que sí recibe toques (coordenadas de Appium): un click por JavaScript, y queda apuntado.
       const clic = await s.js(c => { const b = document.querySelector(c); if (b) b.click(); return !!b }, ATRAS).catch(() => false)
-      if (clic && await esperar(s, () => !window.__cz.ctl.ver.value, { ms: 6_000 })) gesto = 'js'
+      it.clicJs = clic ? 'no cerró' : 'sin flecha en pantalla'
+      if (clic && await esperar(s, () => !window.__cz.ctl.ver.value, { ms: 6_000 })) { gesto = 'js'; it.clicJs = 'cerró' }
     }
     await s.js(P.quitarPuntoLibre).catch(() => {})
     await dormir(800)
     const v = await s.js(P.video)
     await captura(nombre)
-    const d = { gesto, intentos, preguntaEnPantalla }
-    if (!gesto) throw Object.assign(new Error(`el botón Volver no cerró el reproductor (${intentos.length} intento(s): ${intentos.map(x => `#${x.n} ${x.toque ? `toque fuera ${x.toque}, controles ${x.controles ? 'sí' : 'no'}` : 'controles ya visibles'}${x.atras ? `, Volver ${x.atras}` : ''}`).join(' · ')}${preguntaEnPantalla ? `; con la pregunta de idioma en pantalla («${preguntaEnPantalla.texto}»)` : ''})`), { detalle: d })
+    const d = { gesto, intentos, preguntaEnPantalla, pausa }
+    const resumen = () => intentos.map(x => `#${x.n} ${x.toque ? `toque fuera ${x.toque}, controles ${x.controles ? 'sí' : 'no'}` : 'controles ya visibles'}${x.latenciaMs != null ? ` (toque a ${Math.round(x.latenciaMs / 100) / 10} s)` : ''}${x.clase ? `, Volver: ${textoToque(x.clase)}` : x.atras ? `, Volver ${x.atras}` : ''}`).join(' · ')
+    if (!gesto) {
+      const ver = veredictoVolver(intentos)
+      throw Object.assign(new Error(`el botón Volver no cerró el reproductor: ${ver.motivo}${pausa ? ` [${pausa}]` : ''} (${resumen()})${preguntaEnPantalla ? `; con la pregunta de idioma en pantalla («${preguntaEnPantalla.texto}»)` : ''}`), { detalle: d, noVerificable: ver.estado === 'no_verificable' })
+    }
     if (v.existe && v.tieneSrc) throw Object.assign(new Error('al volver el <video> sigue con fuente puesta'), { detalle: d })
+    if (gesto === 'js') throw Object.assign(new Error(`Volver cerró, pero solo con click por JavaScript: el toque de Appium no llegó a la flecha (${resumen()})`), { aviso: true, detalle: d })
     return { ...d, tieneSrc: !!v.tieneSrc }
   }
   await paso('Volver cierra el reproductor y suelta el video', () => volver('06-volver'), { presupuestoMs: (lento ? 120 : 75) * 1000, minimoMs: 30_000 })

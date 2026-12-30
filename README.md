@@ -38,9 +38,13 @@ pasos de puesta en marcha en [`para-johan/PASOS.md`](para-johan/PASOS.md).
       dos maneras (orientation y rotation por ángulos) y es la página quien dice si giró. Si el simulador no puede girar, el paso queda
       **no verificable**, no como fallo de la app;
    6. **Volver** (`button[aria-label="ATRAS"]`: cierra el reproductor y suelta el `<video>`). Los controles se esconden a los 4 s si
-      el video avanza: se sacan tocando fuera del centro (la pregunta de idioma, centrada, se come los toques de su cuadro) y se
-      reintenta si desaparecen entre leerlos y tocarlos. **Ver otra película** (si el reproductor anterior siguió abierto, la prueba lo
-      cierra por JavaScript y lo apunta) y Volver otra vez;
+      el video avanza: se sacan tocando fuera del centro (la pregunta de idioma, centrada, se come los toques de su cuadro). La página
+      apunta cada toque (dónde cayó, sobre qué y si la flecha estaba en pantalla) y `scripts/lib/volver.mjs` lo clasifica: si el dedo
+      cayó en la flecha y no cerró, o algo la tapa, es **fallo** de la app; si llegó tarde (en Intel un toque de Appium tarda 4-6 s y
+      los controles viven 4 s), el siguiente intento **pausa el video** (en pausa los controles no se esconden) y vuelve a tocar; si
+      cayó fuera de una flecha que sí recibe toques (coordenadas de Appium), cierra con click por JavaScript y queda como **aviso**.
+      **Ver otra película** (si el reproductor anterior siguió abierto, la prueba lo cierra por JavaScript y lo apunta; si Appium no
+      contesta al toque en «Ver», manda lo que pasó en la página) y Volver otra vez;
    7. recoge los eventos de fallo que la app guardó (`no_arranca`…), los errores de la página y la consola de Safari.
 4. Siempre (también si falla): graba el **video de la pantalla**, hace capturas, escribe `resultado.json` y `resumen.md`.
 

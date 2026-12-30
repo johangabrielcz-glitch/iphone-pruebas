@@ -137,6 +137,49 @@ export function marcarPuntoLibre(marca) {
 }
 export function quitarPuntoLibre() { const p = document.getElementById('jt-punto-libre'); if (p) p.remove(); return true }
 
+/**
+ * Apunta en la página cada toque que llega (touchstart y click, en captura: antes que la app): dónde cayó, sobre qué, si la
+ * flecha ATRAS estaba en pantalla en ese momento (y su caja) y si el toque cayó en ella. Es lo único que dice si un toque de
+ * Appium llegó tarde, cayó fuera o cayó en la flecha (volver.mjs). Devuelve la hora de la página (performance.now) para leer
+ * desde ahí con leerToques. Se instala una vez.
+ */
+export function registrarToques() {
+  if (!window.__jtToques) {
+    window.__jtToques = []
+    const SEL = 'button[aria-label="ATRAS"]'
+    const desc = el => {
+      if (!el || !el.tagName) return null
+      const t = (el.closest && el.closest('button')) || el
+      const l = t.getAttribute && t.getAttribute('aria-label'), j = t.getAttribute && t.getAttribute('data-jt')
+      return t.tagName.toLowerCase() + (l ? '[' + l + ']' : '') + (j ? '{' + j + '}' : '')
+    }
+    const apunta = tipo => ev => {
+      const p = (ev.touches && ev.touches[0]) || (ev.changedTouches && ev.changedTouches[0]) || ev
+      const a = document.querySelector(SEL)
+      let caja = null
+      if (a) { const r = a.getBoundingClientRect(); caja = [Math.round(r.left), Math.round(r.top), Math.round(r.width), Math.round(r.height)] }
+      window.__jtToques.push({ t: Math.round(performance.now()), tipo, confiable: ev.isTrusted, x: Math.round(p.clientX), y: Math.round(p.clientY), en: desc(ev.target), enAtras: !!(ev.target && ev.target.closest && ev.target.closest(SEL)), atras: caja })
+      if (window.__jtToques.length > 80) window.__jtToques.shift()
+    }
+    document.addEventListener('touchstart', apunta('touchstart'), { capture: true, passive: true })
+    document.addEventListener('click', apunta('click'), true)
+  }
+  return Math.round(performance.now())
+}
+export function leerToques(desde) { return (window.__jtToques || []).filter(x => x.t >= desde) }
+
+/** El centro de la flecha ATRAS y lo que la página tiene ahí (elementFromPoint: el mismo cálculo que decide quién recibe el dedo). */
+export function golpeAtras() {
+  const b = document.querySelector('button[aria-label="ATRAS"]')
+  if (!b) return null
+  const r = b.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2
+  const e = document.elementFromPoint(x, y)
+  return { x: Math.round(x), y: Math.round(y), golpe: !!(e && e.closest && e.closest('button[aria-label="ATRAS"]')), encima: e ? e.tagName.toLowerCase() + (e.getAttribute('aria-label') ? '[' + e.getAttribute('aria-label') + ']' : '') : null }
+}
+
+/** Pausa el video (los controles de la PWA no se esconden con el video en pausa). true si estaba avanzando. */
+export function pausarParaVolver() { const v = document.querySelector('video'); if (v && !v.paused) { v.pause(); return true } return false }
+
 /** El título que la app tiene abierto (o esperando) en el reproductor, o null. */
 export function tituloAbierto() {
   const ctl = window.__cz && window.__cz.ctl

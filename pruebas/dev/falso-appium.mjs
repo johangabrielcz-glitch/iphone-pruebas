@@ -7,7 +7,7 @@ import { createRequire } from 'node:module'
 const puerto = Number(process.argv[process.argv.indexOf('--port') + 1] || 4723)
 const require = createRequire(`${process.env.PLAYWRIGHT_DIR}/package.json`)
 const { webkit, chromium, devices } = require('playwright')
-let nav, ctx, page, handles = new Map(), n = 0
+let nav, ctx, page, handles = new Map(), n = 0, vecesMudo = 0
 const ok = value => ({ estado: 200, cuerpo: { value } })
 const mal = (estado, error, message) => ({ estado, cuerpo: { value: { error, message } } })
 const lee = req => new Promise(r => { let c = ''; req.on('data', d => (c += d)); req.on('end', () => r(c ? JSON.parse(c) : {})) })
@@ -36,14 +36,26 @@ async function manejar(m, u, b) {
   }
   const c = /^\/element\/(e\d+)\/click$/.exec(ruta)
   if (m === 'POST' && c) {
-    // nativeWebTap toca en las COORDENADAS del elemento: si el elemento no recibe toques (pointer-events: none, como el punto
-    // libre de la prueba), el toque cae sobre lo que haya debajo. Playwright se negaría a tocarlo; aquí se toca el punto.
+    // Como nativeWebTap de Appium: un elemento CON texto se toca por su elemento nativo (exacto); uno SIN texto (la flecha ATRAS,
+    // que es un SVG) o sin eventos (el punto libre de la prueba) se toca en sus COORDENADAS, calculadas antes del toque: si entre
+    // medias desaparece, el dedo cae sobre lo que haya debajo. Lo del simulador lento se imita con variables:
+    //   FALSO_TOQUE_MS   el toque llega N ms después de pedirlo (29-dic, Intel: 4-6 s)
+    //   FALSO_DESVIO_Y   los toques por coordenadas caen N px más abajo (una conversión de coordenadas de Appium errada)
+    //   FALSO_CLICK_MUDO «Ver:2»: el 2.º toque sobre un elemento con texto «Ver» se da, pero la respuesta tarda 35 s
     const h = handles.get(c[1])
-    if (await h.evaluate(e => getComputedStyle(e).pointerEvents === 'none')) {
-      const b = await h.boundingBox(); if (!b) return mal(404, 'no such element', 'sin caja')
-      await page.touchscreen.tap(b.x + b.width / 2, b.y + b.height / 2); return ok(null)
-    }
-    await h.tap({ timeout: 5000 }); return ok(null)
+    if (!(await h.evaluate(e => e.isConnected).catch(() => false))) return mal(404, 'stale element reference', 'Element is no longer attached to the DOM')
+    const texto = await h.evaluate(e => (e.innerText || e.value || '').trim()).catch(() => '')
+    const sinEventos = await h.evaluate(e => getComputedStyle(e).pointerEvents === 'none').catch(() => false)
+    const b = await h.boundingBox()
+    const [mudoTexto, mudoVez] = (process.env.FALSO_CLICK_MUDO || '').split(':')
+    const mudo = !!mudoTexto && texto === mudoTexto && ++vecesMudo === Number(mudoVez || 1)
+    await new Promise(r => setTimeout(r, Number(process.env.FALSO_TOQUE_MS || 0)))
+    if (!texto || sinEventos) {
+      if (!b) return mal(404, 'no such element', 'sin caja')
+      await page.touchscreen.tap(b.x + b.width / 2, b.y + b.height / 2 + (sinEventos ? 0 : Number(process.env.FALSO_DESVIO_Y || 0)))
+    } else await h.tap({ timeout: 5000 })
+    if (mudo) await new Promise(r => setTimeout(r, 35_000))
+    return ok(null)
   }
   // Giro. FALSO_GIRO=falla: como el Mac Intel del 29-dic (tarda y da «Unable To Rotate Device» sin girar).
   // FALSO_GIRO=tarde: gira, pero WDA contesta 500 igual. FALSO_GIRO_MS: cuánto tarda en contestar (por defecto 3 s).
