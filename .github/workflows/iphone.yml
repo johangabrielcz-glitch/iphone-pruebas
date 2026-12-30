@@ -69,14 +69,18 @@ jobs:
           echo "v=$(xcodebuild -version | tr -c 'A-Za-z0-9.\n' '_' | tr '\n' '-')" >> "$GITHUB_OUTPUT"
           xcrun simctl list runtimes available
 
+      # Restaurar y guardar por separado, a propósito: `actions/cache` a secas solo guarda en su paso «Post» y SOLO si el job sale
+      # bien. Hasta el 29-dic ninguna corrida salió bien, así que esa caché no se guardó nunca (todas sus «Post» salieron
+      # «skipped» y no había ni una entrada appium-* en la lista de cachés) y cada corrida reinstalaba el driver: 2,5-4,7 min.
       - name: Caché del driver XCUITest
         id: cache-appium
-        uses: actions/cache@v5
+        uses: actions/cache/restore@v5
         with:
           path: .appium
           key: appium-${{ runner.os }}-${{ runner.arch }}-${{ env.XCUITEST_VERSION }}-${{ hashFiles('package-lock.json') }}
 
       - name: Instalar el driver XCUITest
+        id: instalar-driver
         run: |
           INSTALADOS="$(npx appium driver list --installed 2>&1 || true)"
           if grep -q "xcuitest@${XCUITEST_VERSION}" <<< "$INSTALADOS"; then
@@ -84,6 +88,15 @@ jobs:
           else
             npx appium driver install --source=npm "appium-xcuitest-driver@${XCUITEST_VERSION}"
           fi
+
+      # Se guarda en cuanto queda instalado, aunque luego falle o se corte el recorrido. Como la de WebDriverAgent, la que se guarda
+      # en `main` (corrida a mano) es la que ven todas las ramas; la de una rama cz/… solo la ve esa misma rama.
+      - name: Guardar la caché del driver XCUITest
+        if: always() && steps.cache-appium.outputs.cache-hit != 'true' && steps.instalar-driver.outcome == 'success' && hashFiles('.appium/node_modules/appium-xcuitest-driver/package.json') != ''
+        uses: actions/cache/save@v5
+        with:
+          path: .appium
+          key: ${{ steps.cache-appium.outputs.cache-primary-key }}
 
       - name: Caché de WebDriverAgent (compilarlo tarda varios minutos)
         id: cache-wda
