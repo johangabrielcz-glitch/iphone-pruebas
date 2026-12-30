@@ -100,7 +100,92 @@ export function estadoVer() {
     pideToque: !!document.querySelector('[data-prueba="toca-para-ver"]'),
     agotado: /No disponible por ahora|Prueba en unos minutos|Sin conexi/.test(document.body.innerText || ''),
     botones: !!document.querySelector('button[aria-label="ATRAS"]'),
+    pregunta: preguntaVisible(),
   }
+  // La pregunta de idioma del reproductor («El latino no está respondiendo ahora. ¿Seguir en inglés?»): texto y respuestas.
+  function preguntaVisible() {
+    const q = document.querySelector('[data-prueba="pregunta-idioma"]')
+    if (!q || !q.getClientRects().length) return null
+    const opciones = Array.prototype.map.call(q.querySelectorAll('button[data-prueba^="idioma-"]'), b => ({
+      respuesta: String(b.getAttribute('data-prueba')).slice(7).toUpperCase(), texto: (b.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 40),
+    }))
+    const t = Array.prototype.map.call(q.querySelectorAll('div'), d => (d.childElementCount ? '' : (d.textContent || '').replace(/\s+/g, ' ').trim())).filter(Boolean)
+    return { texto: (t[0] || '').slice(0, 120), pregunta: (t[1] || '').slice(0, 80), opciones }
+  }
+}
+
+/**
+ * Marca un punto del reproductor que NO cae sobre la pregunta de idioma ni sobre los botones del centro: a media altura y al
+ * 12 % del borde izquierdo DEL REPRODUCTOR (en vertical el reproductor va girado 90°, así que en la pantalla es arriba, en el
+ * centro). Es un div transparente sin eventos (`pointer-events: none`): el toque táctil de Appium cae en sus coordenadas, sobre
+ * lo que la app tenga ahí (la capa que muestra/oculta los controles), como el dedo de una persona que toca fuera del cuadro.
+ */
+export function marcarPuntoLibre(marca) {
+  for (const x of document.querySelectorAll('[data-jt="' + marca + '"]')) x.removeAttribute('data-jt')
+  let p = document.getElementById('jt-punto-libre')
+  if (!p) {
+    p = document.createElement('div'); p.id = 'jt-punto-libre'; p.setAttribute('data-jt-punto', '')
+    p.style.cssText = 'position:fixed;width:12px;height:12px;margin:-6px 0 0 -6px;pointer-events:none;background:transparent;z-index:2147483647'
+    document.body.appendChild(p)
+  }
+  const girado = !!document.querySelector('[data-girado]')
+  const x = girado ? innerWidth * 0.5 : innerWidth * 0.12
+  const y = girado ? innerHeight * 0.12 : innerHeight * 0.5
+  p.style.left = Math.round(x) + 'px'; p.style.top = Math.round(y) + 'px'
+  p.setAttribute('data-jt', marca)
+  return { x: Math.round(x), y: Math.round(y), girado }
+}
+export function quitarPuntoLibre() { const p = document.getElementById('jt-punto-libre'); if (p) p.remove(); return true }
+
+/**
+ * Apunta en la página cada toque que llega (touchstart y click, en captura: antes que la app): dónde cayó, sobre qué, si la
+ * flecha ATRAS estaba en pantalla en ese momento (y su caja) y si el toque cayó en ella. Es lo único que dice si un toque de
+ * Appium llegó tarde, cayó fuera o cayó en la flecha (volver.mjs). Devuelve la hora de la página (performance.now) para leer
+ * desde ahí con leerToques. Se instala una vez.
+ */
+export function registrarToques() {
+  if (!window.__jtToques) {
+    window.__jtToques = []
+    const SEL = 'button[aria-label="ATRAS"]'
+    const desc = el => {
+      if (!el || !el.tagName) return null
+      const t = (el.closest && el.closest('button')) || el
+      const l = t.getAttribute && t.getAttribute('aria-label'), j = t.getAttribute && t.getAttribute('data-jt')
+      return t.tagName.toLowerCase() + (l ? '[' + l + ']' : '') + (j ? '{' + j + '}' : '')
+    }
+    const apunta = tipo => ev => {
+      const p = (ev.touches && ev.touches[0]) || (ev.changedTouches && ev.changedTouches[0]) || ev
+      const a = document.querySelector(SEL)
+      let caja = null
+      if (a) { const r = a.getBoundingClientRect(); caja = [Math.round(r.left), Math.round(r.top), Math.round(r.width), Math.round(r.height)] }
+      window.__jtToques.push({ t: Math.round(performance.now()), tipo, confiable: ev.isTrusted, x: Math.round(p.clientX), y: Math.round(p.clientY), en: desc(ev.target), enAtras: !!(ev.target && ev.target.closest && ev.target.closest(SEL)), atras: caja })
+      if (window.__jtToques.length > 80) window.__jtToques.shift()
+    }
+    document.addEventListener('touchstart', apunta('touchstart'), { capture: true, passive: true })
+    document.addEventListener('click', apunta('click'), true)
+  }
+  return Math.round(performance.now())
+}
+export function leerToques(desde) { return (window.__jtToques || []).filter(x => x.t >= desde) }
+
+/** El centro de la flecha ATRAS y lo que la página tiene ahí (elementFromPoint: el mismo cálculo que decide quién recibe el dedo). */
+export function golpeAtras() {
+  const b = document.querySelector('button[aria-label="ATRAS"]')
+  if (!b) return null
+  const r = b.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2
+  const e = document.elementFromPoint(x, y)
+  return { x: Math.round(x), y: Math.round(y), golpe: !!(e && e.closest && e.closest('button[aria-label="ATRAS"]')), encima: e ? e.tagName.toLowerCase() + (e.getAttribute('aria-label') ? '[' + e.getAttribute('aria-label') + ']' : '') : null }
+}
+
+/** Pausa el video (los controles de la PWA no se esconden con el video en pausa). true si estaba avanzando. */
+export function pausarParaVolver() { const v = document.querySelector('video'); if (v && !v.paused) { v.pause(); return true } return false }
+
+/** El título que la app tiene abierto (o esperando) en el reproductor, o null. */
+export function tituloAbierto() {
+  const ctl = window.__cz && window.__cz.ctl
+  const v = ctl && ctl.ver && ctl.ver.value
+  const e = ctl && ctl.espera && ctl.espera.value
+  return { ver: v ? (v.titulo && v.titulo.id) || (v.canal && v.canal.id) || '?' : null, espera: e ? (e.titulo && e.titulo.id) || e.id || '?' : null, pantalla: !!document.querySelector('[data-video]') }
 }
 
 /** Foto del <video> único de la app. */
@@ -188,13 +273,26 @@ export function cerrarTodo(cerrarSesion) {
  * Los eventos de <video> no burbujean, pero un oyente en fase de captura en `document` los ve igual.
  */
 export function marcarArranque() {
-  window.__arranque = { t0: performance.now(), toque: null, primer: null, cinco: null }
+  window.__arranque = { t0: performance.now(), toque: null, primer: null, cinco: null, pregunta: null, esperaRespuesta: false, respuesta: null }
   if (!window.__arranqueOido) {
     window.__arranqueOido = true
-    // El reloj empieza en el toque de «Ver» (el táctil de Appium llega como touchstart; el de JavaScript, como click).
-    const toque = () => { const x = window.__arranque; if (x && x.toque == null) x.toque = performance.now() }
+    // El reloj empieza en el toque de «Ver» (el táctil de Appium llega como touchstart; el de JavaScript, como click). Si se
+    // espera la respuesta a la pregunta de idioma (marcarRespuesta), el toque siguiente es esa respuesta.
+    const toque = () => {
+      const x = window.__arranque
+      if (!x) return
+      if (x.toque == null) x.toque = performance.now()
+      else if (x.esperaRespuesta && x.respuesta == null) { x.respuesta = performance.now(); x.esperaRespuesta = false }
+    }
     document.addEventListener('touchstart', toque, true)
     document.addEventListener('click', toque, true)
+    // Cuándo sale la pregunta de idioma, con el reloj de la página (sondear por WebDriver la vería segundos tarde).
+    try {
+      new MutationObserver(() => {
+        const x = window.__arranque
+        if (x && x.pregunta == null && document.querySelector('[data-prueba="pregunta-idioma"]')) x.pregunta = performance.now()
+      }).observe(document.body, { childList: true, subtree: true })
+    } catch (e) { /* sin MutationObserver: queda la hora del sondeo */ }
     document.addEventListener('timeupdate', e => {
       const x = window.__arranque, v = e.target
       if (!x || !v || typeof v.currentTime !== 'number') return
@@ -210,8 +308,10 @@ export function leerArranque() {
   if (!a) return null
   const base = a.toque != null ? a.toque : a.t0
   const d = t => (t == null ? null : Math.round(t - base))
-  return { primer: d(a.primer), cinco: d(a.cinco), desde: a.toque != null ? 'toque' : 'marca' }
+  return { primer: d(a.primer), cinco: d(a.cinco), pregunta: d(a.pregunta), respuesta: d(a.respuesta), desde: a.toque != null ? 'toque' : 'marca' }
 }
+/** El próximo toque es la respuesta a la pregunta de idioma: queda su hora en el reloj de la página. */
+export function marcarRespuesta() { const a = window.__arranque; if (a) { a.esperaRespuesta = true; a.respuesta = null } return !!a }
 
 /** Pausa el <video> (para girar sin que el simulador esté decodificando 1080p). Devuelve currentTime. */
 export function pausarVideo() {

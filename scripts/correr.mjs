@@ -22,6 +22,7 @@ import { motivoExec } from './lib/motivo.mjs'
 import { inicioJob, plazoRecorrido, esIntel, umbralArranque } from './lib/tiempo.mjs'
 import { veredictoDe } from './lib/estados.mjs'
 import { crearPaso } from './lib/pasos.mjs'
+import { esperarAppium, plazoAppium } from './lib/esperar-appium.mjs'
 
 const env = process.env
 const cfg = {
@@ -165,18 +166,26 @@ function filtrosLog() {
   writeFileSync(f, JSON.stringify(reglas), { mode: 0o600 })
   return ['--log-filters', f]
 }
-async function arrancarAppium() {
+async function arrancarAppium({ hasta = Infinity, cancelado = () => false } = {}) {
   // APPIUM_BIN: solo para probar el guion sin macOS (pruebas/dev/falso-appium.mjs).
   const [bin, previo] = env.APPIUM_BIN ? [process.execPath, [env.APPIUM_BIN]] : [join(process.cwd(), 'node_modules', '.bin', 'appium'), []]
   servidor = spawn(bin, [...previo, 'server', '--address', '127.0.0.1', '--port', new URL(cfg.appium).port, '--log', rutaAppiumLog, '--log-timestamp', '--log-no-colors', '--log-level', env.APPIUM_LOG || 'info', '--session-override',
     // Por defecto Appium cierra una conexión sin actividad a los 600 s: crear la sesión compilando WDA puede tardar más.
     '--keep-alive-timeout', String(Math.ceil(PLAZO_SESION_MS / 1000) + 300), ...filtrosLog()],
     { stdio: ['ignore', 'ignore', 'ignore'], env })
-  servidor.on('exit', c => log(`Appium salió con código ${c}`))
-  for (let i = 0; i < 60; i++) {
-    try { await pedir('GET', `${cfg.appium}/status`, undefined, 3_000); log('Appium listo'); return } catch { await new Promise(r => setTimeout(r, 1000)) }
+  servidor.on('exit', (c, sg) => log(`Appium salió con código ${c}${sg ? ` (${sg})` : ''}`))
+  // En un Mac Intel saturado Appium tardó 78 s en abrir su puerto (29-dic): plazo por tiempo, no por vueltas (lib/esperar-appium.mjs).
+  const plazoMs = Math.min(plazoAppium({ lento: cfg.simLento }), Math.max(10_000, hasta - Date.now()))
+  log(`espero a Appium (hasta ${Math.round(plazoMs / 1000)} s${cfg.simLento ? ', Intel' : ''})`)
+  try {
+    R.appium = await esperarAppium({ url: cfg.appium, proceso: servidor, plazoMs, rutaLog: rutaAppiumLog, cancelado, log,
+      pedir: (u, ms) => pedir('GET', u, undefined, ms) })
+    log(`Appium listo a los ${Math.round(R.appium.ms / 1000)} s`)
+  } catch (e) {
+    R.appium = e.detalle ?? { listo: false, error: String(e?.message ?? e).slice(0, 300) }
+    guardar()
+    throw e
   }
-  throw new Error('Appium no contestó en 60 s')
 }
 async function pararAppium() {
   const p = servidor; servidor = null
@@ -202,6 +211,7 @@ const capacidades = ({ prebuilt = false, wdaUrl = null } = {}) => ({
   'appium:safariAllowPopups': true,
   'appium:safariIgnoreFraudWarning': true,
   'appium:showSafariConsoleLog': true,  // activa el registro `safariConsole`
+  'appium:fullContextList': true,       // GET /contexts con la URL y el título de cada página: el paso 2 ve cuál tiene enganchada (lib/abrir.mjs)
   'appium:webviewConnectTimeout': 45_000,
   'appium:wdaLaunchTimeout': 360_000,
   'appium:wdaConnectionTimeout': 360_000,
@@ -296,13 +306,18 @@ function resumen() {
   const l = [`## iPhone simulado — ${R.veredicto}`, '', `${R.simulador.dispositivo || 'iPhone'} · iOS ${R.simulador.ios || '?'} · ${R.ejecucion.runner || 'runner'} · commit ${R.ejecucion.sha || '?'}`, '']
   if (R.wda || R.sesion) l.push(`WebDriverAgent: ${R.wda ? `${R.wda.estado}${R.wda.ms != null ? ` (${Math.round(R.wda.ms / 1000)} s)` : ''}${R.wda.motivo ? ` — ${R.wda.motivo}` : ''}` : '—'} · sesión de Appium: ${R.sesion?.ms != null ? `${Math.round(R.sesion.ms / 1000)} s` : '—'}${R.sesion?.intentos?.length > 1 ? ` (${R.sesion.intentos.length} intentos)` : ''}${R.sesion?.wdaPrecompilado ? ', con WDA precompilado' : ''}`, '')
   if (R.wdaArranque) l.push(`Arranque de WDA (lanzado por el guion): ${R.wdaArranque.resumen}`, '')
-  if (R.entorno) l.push(`Xcode activo: ${R.entorno.xcode || '?'}${R.entorno.instalados?.length ? ` · instalados: ${R.entorno.instalados.join(', ')}` : ''}`, '')
+  if (R.appium) l.push(`Appium: ${R.appium.listo ? `contestó a los ${Math.round(R.appium.ms / 1000)} s` : `no contestó (${R.appium.fin ?? '?'}, ${R.appium.ms != null ? Math.round(R.appium.ms / 1000) : '?'} s de ${R.appium.plazoS ?? '?'} s; ${R.appium.vivo ? 'proceso vivo' : 'proceso muerto'})`}`, '')
+  if (R.entorno) l.push(`Xcode activo: ${R.entorno.xcode || `? (${R.entorno.xcodeError || 'sin respuesta'})`}${R.entorno.instalados?.length ? ` · instalados: ${R.entorno.instalados.join(', ')}` : ''}`, '')
+  if (R.abrir) l.push(`Carga de la PWA: ${R.abrir.enNuestraMs != null ? `la página de la app respondió a los ${Math.round(R.abrir.enNuestraMs / 1000)} s` : 'la página de la app nunca respondió'}${R.abrir.colgadas ? ` · ${R.abrir.colgadas} lecturas de WebDriver sin respuesta` : ''}${R.abrir.cambioContexto ? ` · cambio de contexto a ${R.abrir.cambioContexto.a} (${R.abrir.cambioContexto.ok ? 'hecho' : 'falló'})` : ''}${R.abrir.renavegado ? ' · se navegó otra vez' : ''}`, '')
+  const globo = R.globos?.find(g => g.visto)
+  if (globo) l.push(`Globo de Safari: ${globo.cerrado ? 'cerrado con su X' : `no se pudo cerrar (${globo.motivo})`} ${globo.momento}${globo.texto ? ` — «${globo.texto.slice(0, 80)}»` : ''}`, '')
   if (R.navegador) l.push(`Safari: ${R.navegador.ua.replace(/^Mozilla\/5.0 /, '')} · HLS nativo: \`${R.navegador.hlsNativo || 'no'}\``, '')
   l.push(`Tope del recorrido: ${R.tiempo.topeRecorridoS} s (${R.tiempo.por}) · umbral de arranque: ${R.umbralArranque.s} s (${R.umbralArranque.motivo})`, '')
-  const icono = { ok: '✅', fallo: '❌', no_verificable: '❔ no verificable en este simulador:', saltado: '⏭️ saltado:' }
+  const icono = { ok: '✅', fallo: '❌', aviso: '⚠️ aviso:', no_verificable: '❔ no verificable en este simulador:', saltado: '⏭️ saltado:' }
   l.push('| # | Paso | Resultado | Tiempo |', '|---|---|---|---|')
   for (const p of R.pasos) l.push(`| ${p.n} | ${p.nombre} | ${p.ok ? '✅' : `${icono[p.estado] || '❌'} ${(p.error || '').replace(/\|/g, '/').slice(0, 220)}`} | ${p.ms != null ? Math.round(p.ms / 100) / 10 + ' s' : '—'} |`)
   const v = R.pasos.find(p => /^Ver:/.test(p.nombre))?.detalle
+  if (v?.pregunta) l.push('', `Pregunta de idioma: salió a los **${v.pregunta.ms ?? '—'} ms** del toque («${v.pregunta.texto || '?'}»), opciones ${(v.pregunta.opciones || []).map(o => `«${o.texto}»`).join(' / ') || '—'}; la prueba contestó ${v.pregunta.eleccion ?? '—'}${v.pregunta.respuestaMs != null ? ` a los ${v.pregunta.respuestaMs} ms` : ''}${v.pregunta.otraVez ? ' y volvió a salir' : ''}`)
   if (v) l.push('', `Arranque (medido en ${v.medida ?? 'sondeo'}): primer avance a los **${v.primerAvanceMs ?? '—'} ms**, 5 s de video a los **${v.cincoSegundosMs ?? '—'} ms** (umbral ${R.umbralArranque.s} s) · audio: ${v.audio ? 'sí' : 'no'}${v.audioVerificable ? '' : ' (no verificable)'} · formato ${v.final?.formato ?? '?'} ${v.final?.ancho ?? '?'}×${v.final?.alto ?? '?'} · fuente ${v.fuente ? (v.fuente.web ? 'web' : 'torrent') + ' ' + (v.fuente.proveedor || '') : '?'}`)
   if (R.error) l.push('', `**Error general:** ${R.error}`)
   return limpiar(l.join('\n'), SECRETOS) + '\n'
@@ -310,6 +325,7 @@ function resumen() {
 
 // ───────────── principal ─────────────
 let terminando = false
+let entornoP = null // lectura de Xcode en curso (va en paralelo con el arranque)
 async function terminar(codigo) {
   if (terminando) return; terminando = true
   R.fin = new Date().toISOString(); R.duracionS = Math.round((Date.now() - T0) / 1000)
@@ -319,6 +335,7 @@ async function terminar(codigo) {
   if (existsSync(join(cfg.salida, 'video.mp4'))) R.videoBytes = statSync(join(cfg.salida, 'video.mp4')).size
   await pararAppium().catch(() => {})
   await wdaPropio?.parar().catch(() => {})
+  if (entornoP) await esperarHasta(entornoP, 5_000)
   if (dirFiltros) { try { rmSync(dirFiltros, { recursive: true, force: true }) } catch { /* nada */ } }
   // Registro de Appium: se guarda limpio de secretos (la cuenta de prueba pasa por sus peticiones) y solo en privado/.
   try {
@@ -345,16 +362,20 @@ process.on('uncaughtException', e => { R.error = limpiar(String(e?.stack || e), 
 process.on('unhandledRejection', e => { R.error = limpiar(String(e?.stack || e), SECRETOS).slice(0, 800); terminar(1) })
 
 /** Qué Xcode está activo y cuáles hay (en Intel el activo era el 16.4, con SDK 18.5, y el simulador iOS 26.2: dato para decidir). */
+// El 29-dic (corrida 52641586445) `xcodebuild -version` pasó de 15 s en un Mac Intel saturado y salió «Xcode activo: ?» sin motivo:
+// ahora va en paralelo con el arranque (no lo retrasa), con plazo de Intel, y si falla queda el porqué.
 async function entornoXcode() {
-  const ej = (bin, args) => new Promise(res => execFile(bin, args, { timeout: 15_000 }, (e, o) => res(e ? '' : String(o))))
-  const v = (await ej(cfg.xcodebuild, ['-version'])).trim().split('\n').join(' ')
-  const apps = (await ej('ls', ['/Applications'])).split('\n').filter(x => /^Xcode.*\.app$/.test(x))
-  return { xcode: v || null, instalados: apps }
+  const plazo = cfg.simLento ? 60_000 : 20_000
+  const ej = (bin, args) => new Promise(res => execFile(bin, args, { timeout: plazo, killSignal: 'SIGKILL' }, (e, o, er) => res({ o: String(o || ''), error: e ? limpiar(motivoExec(e, er, plazo), SECRETOS).slice(0, 200) : null })))
+  const v = await ej(cfg.xcodebuild, ['-version'])
+  const apps = (await ej('ls', ['/Applications'])).o.split('\n').filter(x => /^Xcode.*\.app$/.test(x))
+  const xcode = v.error ? null : v.o.trim().split('\n').join(' ') || null
+  return { xcode, ...(v.error ? { xcodeError: `xcodebuild -version: ${v.error}` } : {}), instalados: apps }
 }
 
 async function main() {
   if (!cfg.url) throw new Error('falta CZPLAY_URL')
-  if (!cfg.simulado) { try { R.entorno = await entornoXcode() } catch { /* nada */ } }
+  if (!cfg.simulado) entornoP = entornoXcode().then(e => { R.entorno = e }, () => {})
   let sesion = null
   const ctx = { cfg, R, paso, captura, guardar, log, s: null }
   log(`tope del recorrido: ${R.tiempo.topeRecorridoS} s (${PLAZO.por}; inicio del job ${JOB.fuente || 'desconocido'}) · umbral de arranque ${UMBRAL.ms / 1000} s (${UMBRAL.motivo})${cfg.simLento ? ' · simulador lento (Intel)' : ''}`)
@@ -366,9 +387,11 @@ async function main() {
       const presupuesto1 = Math.max(30_000, restante() - 10_000)
       const hasta1 = Date.now() + presupuesto1
       await paso('arrancar Appium y abrir Safari en el simulador', async ctl => {
-        await arrancarAppium()
+        await arrancarAppium({ hasta: hasta1, cancelado: () => terminando || !!ctl?.abandonado })
         sesion = await crearSesion({ hasta: hasta1, cancelado: () => terminando || !!ctl?.abandonado })
         ctx.s = sesion; sesionActual = sesion
+        // WDA, para tocar globos nativos de Safari (lib/globos.mjs). El que lanzó el guion, o el de Appium (puerto 8100 por defecto).
+        ctx.wdaUrl = env.WDA_GLOBOS_URL || (wdaPropio?.ok ? wdaPropio.url : (cfg.simulado ? null : 'http://127.0.0.1:8100'))
         const c = sesion.capacidades || {}
         R.simulador = { ...R.simulador, plataforma: c.platformVersion || null, dispositivo: c.deviceName || R.simulador.dispositivo, navegador: c.browserName || null }
         return { sesion: 'ok' }

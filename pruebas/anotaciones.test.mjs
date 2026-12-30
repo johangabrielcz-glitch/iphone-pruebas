@@ -123,3 +123,22 @@ test('PARCIAL por falta de tiempo: el título lo dice y se listan los saltados',
   assert.match(d[0].titulo, /PARCIAL \(2 pasos sin tiempo\)/)
   assert.match(d.find(x => x.titulo === 'No verificable').texto, /⤼ 8\. girar a horizontal: sin tiempo: quedan 29 s[\s\S]*⤼ 11\. Ver otra película/)
 })
+
+test('PARCIAL con aviso: la pregunta de idioma sale en el título, en el video y en «Con aviso» (nunca como «Error»)', () => {
+  const R = intelParcial()
+  R.giro = undefined
+  R.pasos.splice(1, 3,
+    { n: 6, nombre: 'Ver: arranca (>5 s en ≤45 s) y con audio', ok: false, estado: 'aviso', ms: 120000, error: 'salió la pregunta de idioma a los 43 s («El latino no está respondiendo ahora.»); con «Seguir en Inglés» llegó a 5 s de video 30 s después (80 s desde el toque de «Ver»)',
+      detalle: { pelicula: 'Love Actually', gesto: 'nativo', primerAvanceMs: 76000, cincoSegundosMs: 80000, umbralMs: 45000, audio: true, audioVerificable: false, final: { rs: 4, ns: 2, t: 6.1, muted: false, vol: 1 },
+        pregunta: { ms: 43000, texto: 'El latino no está respondiendo ahora.', eleccion: 'OTRO', respuestaMs: 50000, otraVez: null } } },
+    { n: 10, nombre: 'Volver cierra el reproductor y suelta el video', ok: true, estado: 'ok', ms: 9000 })
+  const d = anotaciones(R, SECRETOS).map(decodificar)
+  assert.equal(d[0].nivel, 'warning'); assert.match(d[0].titulo, /PARCIAL \(1 paso con aviso\)/)
+  assert.match(d.find(x => x.titulo === 'Pasos').texto, /! 6\. Ver: .* · aviso/)
+  const video = d.find(x => x.titulo === 'Video')
+  assert.equal(video.nivel, 'warning')
+  assert.match(video.texto, /pregunta de idioma a los 43000 ms \(«El latino no está respondiendo ahora\.»\): contestó OTRO a los 50000 ms/)
+  const av = d.find(x => x.titulo === 'Con aviso')
+  assert.match(av.texto, /! 6\. Ver: .*Seguir en Inglés/)
+  assert.ok(!d.some(x => x.titulo === 'Error'))
+})

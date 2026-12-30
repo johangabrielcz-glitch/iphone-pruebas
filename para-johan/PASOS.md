@@ -29,8 +29,10 @@ un secreto: no la pegues en chats ni en archivos del repo.
 ## 3. Primera corrida
 
 1. Repo → **Actions → iPhone (Safari en simulador) → Run workflow** (rama `main`). Tiene que ser a mano y en `main`: empujar a `main`
-   no la dispara, y la caché de WebDriverAgent que se guarda en `main` es la única que ven las demás ramas (la que se guarda en una
-   rama `cz/…` solo la ve esa rama: por eso la corrida de `giro-robusto` volvió a compilarlo, 749 s).
+   no la dispara, y las cachés que se guardan en `main` (WebDriverAgent y el driver XCUITest) son las únicas que ven las demás ramas
+   (la que se guarda en una rama `cz/…` solo la ve esa rama: por eso la corrida de `giro-robusto` volvió a compilar WDA, 749 s).
+   **Cada vez que pegues un `iphone.yml` nuevo en `main`, lanza una corrida a mano en `main`**: así se guardan ahí las cachés nuevas
+   (con el del 29-dic noche, la del driver: hasta entonces no se había guardado nunca y cada rama lo reinstalaba, 2,5-4,7 min).
 2. La primera vez tarda más (compila WebDriverAgent: **unos 15-18 min** en Apple Silicon; en Mac Intel compilarlo solo tardó 13 min).
    Las siguientes, con caché: **12-15 min** en Apple Silicon y **unos 20** en Intel. El tope es 40 min (con el workflow de
    `para-johan/iphone.yml`); el recorrido acaba solo antes del tope, con veredicto, aunque tenga que saltarse pasos.

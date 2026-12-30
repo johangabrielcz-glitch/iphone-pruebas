@@ -56,3 +56,12 @@ test('crítico: si falla, corta el resto con Abortar', async () => {
   const { paso } = montar()
   await assert.rejects(paso('entrar', async () => { throw new Error('no entró') }, { critico: true }), Abortar)
 })
+
+test('aviso: funcionó con un tropiezo; no es ok, lleva su detalle y deja la corrida en PARCIAL (sin captura de fallo)', async () => {
+  const { R, paso, capturas } = montar()
+  assert.equal(await paso('ver', async () => { throw Object.assign(new Error('salió la pregunta de idioma'), { aviso: true, detalle: { pregunta: { ms: 1 } } }) }), false)
+  assert.equal(R.pasos[0].estado, 'aviso'); assert.equal(R.pasos[0].ok, false)
+  assert.deepEqual(R.pasos[0].detalle, { pregunta: { ms: 1 } })
+  assert.deepEqual(capturas, [])
+  assert.equal(veredictoDe(R), 'PARCIAL')
+})

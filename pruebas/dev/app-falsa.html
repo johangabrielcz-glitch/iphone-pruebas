@@ -5,21 +5,30 @@
 <body><div id="raiz"></div>
 <script>
 // Imita SOLO lo que toca el recorrido: window.__cz.{ctl,e}, el formulario, la ficha con «Ver», el reproductor girado en vertical y Volver.
+// Como la PWA: los controles se esconden a los 4 s si el video avanza, un toque fuera los saca o los quita, y en el PRIMER «Ver»
+// (salvo con #sin-pregunta en la dirección) sale la pregunta de idioma centrada, que se come los toques de su cuadro.
 const sig = v => ({ value: v })
 const titulos = Array.from({ length: 8 }, (_, i) => ({ id: 'tt' + (1000 + i), titulo: 'Película falsa ' + (i + 1) }))
 const params = new URLSearchParams(location.search)
 const video = document.createElement('video'); video.setAttribute('playsinline', ''); video.muted = false
 Object.assign(video.style, { position: 'absolute', inset: '0', width: '100%', height: '100%', objectFit: 'contain' })
 const ctl = { sesion: { fase: sig('CARGANDO') }, catalogo: sig({ peliculas: [] }), disponibilidad: sig({}), ver: sig(null), espera: sig(null), avisos: sig(null), bloqueo: sig(null) }
-let pantalla = 'cargando', usuario = '', clave = '', error = '', entrando = false, controles = false
-ctl.cerrarReproductor = () => { ctl.ver.value = null; video.removeAttribute('src'); video.load(); controles = false; pintar() }
+let pantalla = 'cargando', usuario = '', clave = '', error = '', entrando = false, controles = false, pregunta = null, vistos = 0, ocultar = null
+const conPregunta = !/sin-pregunta|pregunta-encima/.test(location.hash)
+const mostrarControles = si => { controles = si; clearTimeout(ocultar); if (si) ocultar = setTimeout(() => { if (!video.paused) { controles = false; pintar() } }, 4000); pintar() }
+const reproducir = () => { video.setAttribute('src', 'medios/prueba.mp4'); video.load(); video.play().catch(() => {}) }
+ctl.cerrarReproductor = () => { ctl.ver.value = null; pregunta = null; video.removeAttribute('src'); video.load(); controles = false; pintar() }
 ctl.cerrarSesion = () => { ctl.sesion.fase.value = 'FUERA'; pantalla = 'login'; pintar() }
 window.__cz = { ctl, e: { ir(id) { pantalla = id; if (id.startsWith('ficha:')) { const t = id.slice(6); setTimeout(() => { const lista = window.__faltaLatino === t ? ['INGLES'] : ['LATINO']; ctl.disponibilidad.value = { ...ctl.disponibilidad.value, [t]: { estado: 'LISTA', calidades: [720], idiomas: lista } }; pintar() }, 600) } pintar() } } }
 setTimeout(() => { ctl.catalogo.value = { peliculas: titulos }; ctl.sesion.fase.value = 'FUERA'; pantalla = 'login'; pintar() }, 400)
 function verTitulo(t) {
   try { video.load(); const p = video.play(); p && p.catch(() => {}) } catch (e) {}
   ctl.ver.value = { titulo: t }; pintar()
-  video.setAttribute('src', 'medios/prueba.mp4'); video.load(); video.play().catch(() => {})
+  // #pregunta-encima: el video arranca, y a los 8 s sale la pregunta y se queda (como el 29-dic, cuando la prueba reanudó el video
+  // por su cuenta sin contestarla): Volver tiene que poder sacar los controles igual.
+  if (/pregunta-encima/.test(location.hash) && vistos++ === 0) { reproducir(); setTimeout(() => { if (ctl.ver.value) { pregunta = { texto: 'El latino no está respondiendo ahora.', pregunta: '¿Seguir en inglés?' }; pintar() } }, 8000); return }
+  if (conPregunta && vistos++ === 0) { setTimeout(() => { if (ctl.ver.value) { pregunta = { texto: 'El latino no está respondiendo ahora.', pregunta: '¿Seguir en inglés?' }; pintar() } }, 2500); return }
+  reproducir()
 }
 function pintar() {
   const r = document.getElementById('raiz'); r.textContent = ''
@@ -29,9 +38,17 @@ function pintar() {
     const raiz = document.createElement('div'); if (girado) raiz.setAttribute('data-girado', 'si')
     raiz.style.cssText = 'position:fixed;background:#000;overflow:hidden;z-index:50;' + (girado ? `top:0;left:0;width:${innerHeight}px;height:${innerWidth}px;transform-origin:0 0;transform:translateX(${innerWidth}px) rotate(90deg)` : 'inset:0')
     const host = document.createElement('div'); host.setAttribute('data-video', ''); host.style.cssText = 'position:absolute;inset:0'; host.appendChild(video)
-    host.onclick = () => { controles = !controles; pintar() }
+    host.onclick = () => mostrarControles(!controles)
     raiz.appendChild(host)
-    if (controles) { const a = document.createElement('button'); a.setAttribute('aria-label', 'ATRAS'); a.textContent = '←'; a.style.cssText = 'position:absolute;top:20px;left:20px;z-index:3'; a.onclick = ev => { ev.stopPropagation(); ctl.cerrarReproductor() }; raiz.appendChild(a) }
+    if (controles) { const a = document.createElement('button'); a.setAttribute('aria-label', 'ATRAS'); a.innerHTML = '<svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7" stroke="#fff" fill="none" stroke-width="2.2"/></svg>'; a.style.cssText = 'position:absolute;top:16px;left:16px;width:44px;height:44px;min-height:0;padding:0;margin:0;z-index:3' /* sin texto, como la de la PWA */; a.onclick = ev => { ev.stopPropagation(); ctl.cerrarReproductor() }; raiz.appendChild(a) }
+    if (pregunta) {
+      const q = document.createElement('div'); q.setAttribute('data-prueba', 'pregunta-idioma'); q.onclick = ev => ev.stopPropagation()
+      q.style.cssText = 'position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);width:min(86%,420px);padding:18px;background:#172538;text-align:center;z-index:4'
+      for (const x of [pregunta.texto, pregunta.pregunta]) { const d = document.createElement('div'); d.textContent = x; q.appendChild(d) }
+      const fila = document.createElement('div')
+      for (const [r, txt] of [['ESPERAR', 'Esperar en Latino'], ['OTRO', 'Seguir en Inglés']]) { const x = document.createElement('button'); x.setAttribute('data-prueba', 'idioma-' + r.toLowerCase()); x.textContent = txt; x.onclick = () => { pregunta = null; pintar(); reproducir() }; fila.appendChild(x) }
+      q.appendChild(fila); raiz.appendChild(q)
+    }
     r.appendChild(raiz); return
   }
   if (pantalla === 'login') {

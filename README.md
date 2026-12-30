@@ -22,23 +22,40 @@ pasos de puesta en marcha en [`para-johan/PASOS.md`](para-johan/PASOS.md).
    abre **Safari** con `appium:webDriverAgentUrl`: Appium solo se conecta. Sin WDA compilado, Appium lo compila él (plazo 15 min).
    `WDA_LANZAR=0` vuelve al modo de antes (Appium lanza WDA con `usePrebuiltWDA`).
 3. Recorrido contra producción, con la cuenta de prueba:
-   1. abre la PWA (`/?standalone=1`) y comprueba que ese Safari reproduce HLS nativo;
+   1. abre la PWA (`/?standalone=1`) y comprueba que ese Safari reproduce HLS nativo. La espera es por tiempo (240 s en Intel,
+      75 s en Apple Silicon) y cada lectura tiene su plazo, porque en el Mac Intel del 29-dic Safari tardó 73 s en empezar a cargar
+      y la primera lectura por WebDriver se quedó colgada 65 s (`scripts/lib/abrir.mjs`). Cada sondeo apunta qué página tiene
+      enganchada WebDriver (URL, readyState). Si se queda quieta en otro sitio, mira los contextos de Appium y cambia al de la app,
+      o navega una vez más (todo en `abrir` del resultado). Si sale un globo nativo de Safari («View Bookmarks, Share Menu…»), se
+      cierra tocando su X por WDA (`scripts/lib/globos.mjs`, en `globos`);
    2. entra con usuario y contraseña (los secretos);
-   3. busca películas cuya etiqueta sea Listo/Tarda **con audio latino**;
+   3. busca películas **con audio latino** como las elegiría un usuario mirando la ficha: primero «Listo para ver» sin «En latino
+      puede tardar» (la app pone LISTA tras pedir desde ese mismo iPhone la lista y el primer trozo de cada opción), Tarda solo de reserva;
    4. toca **Ver** con un toque táctil real → el `<video>` tiene que pasar de **5 s en ≤ 30 s** (**45 s en Mac Intel**, donde el
       simulador decodifica por software; `umbralArranque` dice cuál se aplicó), sin silenciar y con audio decodificado. Los tiempos los
-      mide la propia página desde el toque (eventos `timeupdate`), no el sondeo por WebDriver, que en Intel tarda segundos por lectura;
+      mide la propia página desde el toque (eventos `timeupdate`), no el sondeo por WebDriver, que en Intel tarda segundos por lectura.
+      Si la app pregunta «El latino no está respondiendo ahora. ¿Seguir en inglés?», queda apuntado cuándo salió (reloj de la página)
+      y se contesta **Seguir en Inglés** con un toque real; si entonces arranca dentro del umbral (contado desde la respuesta) el paso
+      queda en **aviso**, y si no, en fallo;
    5. con el teléfono en vertical el reproductor va girado 90° y ocupa la pantalla; **gira el simulador a horizontal** → ocupa la
       pantalla, sin giro y sigue reproduciendo; vuelve a vertical. El giro (`scripts/lib/giro.mjs`) pone `animationCoolOffTimeout`
       a 0 (WDA no espera una «quietud» que con video no llega), en Intel pausa el video antes de girar y lo reanuda después, prueba
       dos maneras (orientation y rotation por ángulos) y es la página quien dice si giró. Si el simulador no puede girar, el paso queda
       **no verificable**, no como fallo de la app;
-   6. **Volver** (cierra el reproductor y suelta el `<video>`); **Ver otra película** y Volver otra vez;
+   6. **Volver** (`button[aria-label="ATRAS"]`: cierra el reproductor y suelta el `<video>`). Los controles se esconden a los 4 s si
+      el video avanza: se sacan tocando fuera del centro (la pregunta de idioma, centrada, se come los toques de su cuadro). La página
+      apunta cada toque (dónde cayó, sobre qué y si la flecha estaba en pantalla) y `scripts/lib/volver.mjs` lo clasifica: si el dedo
+      cayó en la flecha y no cerró, o algo la tapa, es **fallo** de la app; si llegó tarde (en Intel un toque de Appium tarda 4-6 s y
+      los controles viven 4 s), el siguiente intento **pausa el video** (en pausa los controles no se esconden) y vuelve a tocar; si
+      cayó fuera de una flecha que sí recibe toques (coordenadas de Appium), cierra con click por JavaScript y queda como **aviso**.
+      **Ver otra película** (si el reproductor anterior siguió abierto, la prueba lo cierra por JavaScript y lo apunta; si Appium no
+      contesta al toque en «Ver», manda lo que pasó en la página) y Volver otra vez;
    7. recoge los eventos de fallo que la app guardó (`no_arranca`…), los errores de la página y la consola de Safari.
 4. Siempre (también si falla): graba el **video de la pantalla**, hace capturas, escribe `resultado.json` y `resumen.md`.
 
-**Estados de cada paso**: ✔ ok · ✖ fallo · ? no verificable (el simulador no pudo comprobarlo) · ⤼ saltado (sin tiempo, o no hacía
-falta). **Veredicto**: OK (todo ✔), PARCIAL (nada ✖, pero algo ? o ⤼; el job sale en verde con un aviso) o FALLO.
+**Estados de cada paso**: ✔ ok · ✖ fallo · ! aviso (funcionó con un tropiezo que un usuario notaría, p. ej. la pregunta de idioma)
+· ? no verificable (el simulador no pudo comprobarlo) · ⤼ saltado (sin tiempo, o no hacía falta). **Veredicto**: OK (todo ✔),
+PARCIAL (nada ✖, pero algo !, ? o ⤼; el job sale en verde con un aviso) o FALLO.
 
 **Tiempo**: cada paso tiene presupuesto y se salta si no queda tiempo para él (se reserva lo del último paso y el cierre). El tope del
 recorrido es lo que antes llegue: `LIMITE_MIN` (14 por defecto) o el tope del job (`JOB_TOPE_MIN`, 25 por defecto; el inicio del job sale
@@ -85,7 +102,7 @@ toque en Ver; `medida` dice si los midió la página o el sondeo), `umbralArranq
   `ios-app`. Queda sin cubrir: el modo standalone de iOS (barras, márgenes seguros, `orientation` del manifest, comportamientos de iOS 18 en
   standalone). Se podría añadir un segundo recorrido que haga *Compartir → Añadir a pantalla de inicio* con el contexto nativo de Appium y abra
   el icono, pero es frágil y no está hecho.
-- **Torrents lentos o 4K**: la prueba elige lo primero que dé Listo/Tarda con latino; la fuente que sonó queda en `fuente`.
+- **Torrents lentos o 4K**: la prueba elige por la etiqueta de la ficha (Listo sin duda en latino primero); la fuente que sonó queda en `fuente`.
 - **Audio audible**: se comprueba `muted`, `volume` y los bytes de audio decodificados por WebKit, no se escucha.
 - **Redes móviles, bloqueo de pantalla, segundo plano.**
 
@@ -100,6 +117,8 @@ scripts/lib/lanzar-wda.mjs     lanza el WDA compilado y espera al 8100, relanzan
 scripts/correr.mjs             orquesta Appium + video + recorrido y escribe los resultados
 scripts/lib/recorrido.mjs      el recorrido (pasos)
 scripts/lib/pagina.mjs         funciones que corren DENTRO de la página
+scripts/lib/abrir.mjs          paso «abrir la PWA»: espera por tiempo, qué página tiene WebDriver, contextos
+scripts/lib/globos.mjs         cierra los globos nativos de Safari (TipKit) tocando su X por WDA
 scripts/lib/webdriver.mjs      cliente W3C mínimo (sin dependencias)
 scripts/lib/limpiar.mjs        quita secretos de lo que se guarda
 scripts/lib/anotaciones.mjs    las anotaciones públicas de la corrida (::notice/::error)

@@ -65,6 +65,7 @@ function lineaVideo(p) {
   return [
     `${SIMBOLO[estadoDe(p)] || '✖'} «${d.pelicula ?? '?'}»: primer avance ${d.primerAvanceMs ?? 'nunca'} ms, 5 s de video a ${d.cincoSegundosMs ?? 'nunca'} ms${d.umbralMs ? ` (umbral ${d.umbralMs / 1000} s)` : ''}${d.medida ? `, medido en ${d.medida}` : ''}, gesto ${d.gesto ?? '?'}${d.aToquesParaVer ? `, ${d.aToquesParaVer} «toca para ver»` : ''}`,
     `  <video> readyState=${f.rs ?? '?'} networkState=${f.ns ?? '?'} error=${err} currentTime=${f.t ?? '?'} pausado=${f.pausado ?? '?'} ${f.formato ?? '?'} ${f.ancho ?? '?'}×${f.alto ?? '?'} buffer=${f.buf ?? '?'}`,
+    ...(d.pregunta ? [`  pregunta de idioma a los ${d.pregunta.ms ?? '?'} ms («${d.pregunta.texto || '?'}»): contestó ${d.pregunta.eleccion ?? '—'}${d.pregunta.respuestaMs != null ? ` a los ${d.pregunta.respuestaMs} ms` : ''}${d.pregunta.otraVez ? ', y volvió a salir' : ''}`] : []),
     `  audio: ${d.audio ? 'sí' : 'NO'}${d.audioVerificable ? '' : ' (no verificable)'} muted=${f.muted ?? '?'} volumen=${f.vol ?? '?'} bytesAudio=${f.bytesAudio ?? '?'}${d.fuente ? ` · fuente ${d.fuente.web ? 'web' : 'torrent'} ${d.fuente.proveedor ?? ''}` : ''}`,
   ].join('\n')
 }
@@ -82,7 +83,8 @@ export function anotaciones(R, secretos = []) {
   const wda = R.wda ? `${R.wda.estado}${R.wda.ms != null ? ` ${seg(R.wda.ms)}` : ''}${R.wda.motivo ? ` (${R.wda.motivo})` : ''}` : 'sin datos'
   const giroNoVerificable = (R.pasos || []).some(p => estadoDe(p) === 'no_verificable' && /girar|vertical/.test(p.nombre))
   const sinTiempo = (R.pasos || []).filter(p => estadoDe(p) === 'saltado' && /sin tiempo/.test(p.error || '')).length
-  const porque = [giroNoVerificable && 'giro no verificable en este simulador', sinTiempo && `${sinTiempo} paso${sinTiempo > 1 ? 's' : ''} sin tiempo`].filter(Boolean).join(', ')
+  const conAviso = (R.pasos || []).filter(p => estadoDe(p) === 'aviso').length
+  const porque = [conAviso && `${conAviso} paso${conAviso > 1 ? 's' : ''} con aviso`, giroNoVerificable && 'giro no verificable en este simulador', sinTiempo && `${sinTiempo} paso${sinTiempo > 1 ? 's' : ''} sin tiempo`].filter(Boolean).join(', ')
   out.push(comando(ok ? 'notice' : parcial ? 'warning' : 'error', `iPhone: ${R.veredicto}${parcial && porque ? ` (${porque})` : ''}`, [
     `${R.veredicto} · ${sim.dispositivo || 'iPhone'} · iOS ${sim.ios || '?'} · ${R.duracionS ?? '?'} s · ${R.ejecucion?.runner || 'runner ?'} · commit ${R.ejecucion?.sha || '?'}`,
     `WebDriverAgent antes de la sesión: ${wda}`,
@@ -107,11 +109,13 @@ export function anotaciones(R, secretos = []) {
   if (!ok) {
     // Primero lo que falló de verdad; luego lo que el simulador no pudo comprobar (con los intentos de giro).
     const malos = (R.pasos || []).filter(p => estadoDe(p) === 'fallo' || estadoDe(p) === 'en curso')
+    const avisos = (R.pasos || []).filter(p => estadoDe(p) === 'aviso')
     const noVer = (R.pasos || []).filter(p => estadoDe(p) === 'no_verificable')
     const giro = ['horizontal', 'vertical'].map(k => R.giro?.[k]).filter(g => g?.intentos?.length && !g.girado)
       .map(g => `giro a ${g.objetivo}: ${g.intentos.map(i => `${i.metodo}${i.pausado ? ' (en pausa)' : ''} → ${i.error ? String(i.error).slice(0, 140) : 'WDA ok'} en ${seg(i.ms)}, página ${i.paginaGiro ? 'giró' : i.lecturas ? 'no giró' : 'no contestó'}`).join(' | ')}${g.ajustes ? ` · ${g.ajustes}` : ''}`)
     const texto = [
       ...malos.slice(0, 3).map(p => `✖ ${p.n}. ${p.nombre}${p.ms != null ? ` (${seg(p.ms)})` : ''}: ${p.error ?? 'sin terminar'}`),
+      ...avisos.slice(0, 2).map(p => `! ${p.n}. ${p.nombre}${p.ms != null ? ` (${seg(p.ms)})` : ''}: ${String(p.error ?? '').slice(0, 300)}`),
       ...noVer.slice(0, 2).map(p => `? ${p.n}. ${p.nombre}${p.ms != null ? ` (${seg(p.ms)})` : ''}: ${String(p.error ?? '').slice(0, 260)}`),
       ...giro,
       ...(R.pasos || []).filter(p => estadoDe(p) === 'saltado').slice(0, 4).map(p => `⤼ ${p.n}. ${p.nombre}: ${String(p.error ?? '').slice(0, 120)}`),
@@ -121,7 +125,7 @@ export function anotaciones(R, secretos = []) {
       ...(R.wdaArranque && !R.wdaArranque.ok ? lineasWda(R.wdaArranque.intentos || []) : []),
       R.error ? `general: ${R.error}` : null,
     ].filter(Boolean).join('\n')
-    out.push(comando(parcial ? 'warning' : 'error', parcial ? 'No verificable' : 'Error', texto || 'sin detalle (mira veredicto)', secretos))
+    out.push(comando(parcial ? 'warning' : 'error', parcial ? (avisos.length ? 'Con aviso' : 'No verificable') : 'Error', texto || 'sin detalle (mira veredicto)', secretos))
   }
 
   if (R.capturasFallidas?.length) {
