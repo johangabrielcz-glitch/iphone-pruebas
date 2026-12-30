@@ -15,7 +15,7 @@ import { join, resolve } from 'node:path'
 import { Sesion, pedir, PLAZO_SESION_MS } from './lib/webdriver.mjs'
 import { recorrido, cierre, leerConsola } from './lib/recorrido.mjs'
 import { limpiar, variantes } from './lib/limpiar.mjs'
-import { anotaciones, compactar } from './lib/anotaciones.mjs'
+import { anotaciones, compactar, esPasoDeContenido } from './lib/anotaciones.mjs'
 import { estadoWda, rutasWda } from './preparar-wda.mjs'
 import { lanzarWda, resumenLanzar, motivoLanzar, PUERTO_WDA } from './lib/lanzar-wda.mjs'
 import { motivoExec } from './lib/motivo.mjs'
@@ -319,6 +319,16 @@ function resumen() {
   const v = R.pasos.find(p => /^Ver:/.test(p.nombre))?.detalle
   if (v?.pregunta) l.push('', `Pregunta de idioma: salió a los **${v.pregunta.ms ?? '—'} ms** del toque («${v.pregunta.texto || '?'}»), opciones ${(v.pregunta.opciones || []).map(o => `«${o.texto}»`).join(' / ') || '—'}; la prueba contestó ${v.pregunta.eleccion ?? '—'}${v.pregunta.respuestaMs != null ? ` a los ${v.pregunta.respuestaMs} ms` : ''}${v.pregunta.otraVez ? ' y volvió a salir' : ''}`)
   if (v) l.push('', `Arranque (medido en ${v.medida ?? 'sondeo'}): primer avance a los **${v.primerAvanceMs ?? '—'} ms**, 5 s de video a los **${v.cincoSegundosMs ?? '—'} ms** (umbral ${R.umbralArranque.s} s) · audio: ${v.audio ? 'sí' : 'no'}${v.audioVerificable ? '' : ' (no verificable)'} · formato ${v.final?.formato ?? '?'} ${v.final?.ancho ?? '?'}×${v.final?.alto ?? '?'} · fuente ${v.fuente ? (v.fuente.web ? 'web' : 'torrent') + ' ' + (v.fuente.proveedor || '') : '?'}`)
+  const cont = R.pasos.filter(esPasoDeContenido)
+  if (cont.length) {
+    l.push('', '### Series, TV en vivo y canales 24/7', '')
+    if (R.contenidos?.series) l.push(`Series probadas: ${R.contenidos.series.probadas.map(x => `${x.titulo} (${(x.estados || []).join(' / ') || x.motivo || '?'})`).join(' · ')}`, '')
+    for (const p of cont) {
+      const d = p.detalle || {}
+      const o = d.observado
+      l.push(`- ${p.ok ? '✅' : icono[p.estado] || '❌'} **${p.nombre}**${d.nombre ? ` — «${d.nombre}»` : ''}: 5 s a **${d.cincoSegundosMs ?? '—'} ms**${o ? ` · ${o.reproducidoS} s de video en ${o.paredS ?? '?'} s reales (ritmo ${o.ritmo ?? '?'}×, ${o.saltos?.length ?? 0} salto(s) atrás)` : ''}${d.sesion?.stream ? ` · emisión «${d.sesion.stream}»` : ''}${(d.candidatos || []).filter(c => c.clase !== 'ok').length ? ` · saltadas: ${d.candidatos.filter(c => c.clase !== 'ok').map(c => `${c.nombre} (${c.clase}: ${String(c.motivo ?? '').slice(0, 90)})`).join('; ')}` : ''}`)
+    }
+  }
   if (R.error) l.push('', `**Error general:** ${R.error}`)
   return limpiar(l.join('\n'), SECRETOS) + '\n'
 }

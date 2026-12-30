@@ -142,3 +142,30 @@ test('PARCIAL con aviso: la pregunta de idioma sale en el título, en el video y
   assert.match(av.texto, /! 6\. Ver: .*Seguir en Inglés/)
   assert.ok(!d.some(x => x.titulo === 'Error'))
 })
+
+test('series, TV en vivo y 24/7: su propia anotación con lo medido, lo observado y lo saltado (sin URL ni secretos)', () => {
+  const R = ok1()
+  R.pasos.push(
+    { n: 13, nombre: 'elegir una serie con los capítulos 1 y 2 listos', ok: true, ms: 5000 },
+    { n: 14, nombre: 'serie: el capítulo 1 arranca (>5 s en ≤30 s) y con audio', ok: true, ms: 9000, detalle: { nombre: 'Breaking Bad T1E1', gesto: 'nativo', primerAvanceMs: 1900, cincoSegundosMs: 5200, umbralMs: 30000, audio: true, audioVerificable: false, final: { rs: 4, ns: 2, t: 5.3, pausado: false, formato: 'hls', ancho: 1280, alto: 720 } } },
+    { n: 17, nombre: 'canal 24/7: arranca (>5 s en ≤30 s), el tiempo avanza y no se repite', ok: true, ms: 40000, detalle: {
+      nombre: 'Friends 24/7', gesto: 'nativo', cincoSegundosMs: 5300, umbralMs: 30000, audio: true, sesion: { stream: '24/7 · T10E3' }, final: { rs: 4, ns: 2, t: 21 },
+      observado: { reproducidoS: 20.1, paredS: 20.3, ritmo: 0.99, saltos: [], seeks: 0 },
+      candidatos: [{ nombre: 'The Big Bang Theory 24/7', clase: 'fuente', motivo: 'la app agotó todas las opciones desde https://cdn.ejemplo.com/x.m3u8' }, { nombre: 'Friends 24/7', clase: 'ok' }] } },
+  )
+  R.contenidos = { series: { probadas: [{ titulo: 'Breaking Bad', estados: ['LISTA/LATINO', 'LISTA/LATINO'] }] } }
+  const a = anotaciones(R, SECRETOS)
+  assert.ok(a.length <= MAX_ANOTACIONES, String(a.length))
+  const c = a.map(decodificar).find(x => x.titulo === 'Series, TV en vivo y 24/7')
+  assert.ok(c, 'falta la anotación de contenidos')
+  assert.equal(c.nivel, 'notice')
+  assert.match(c.texto, /Breaking Bad T1E1/); assert.match(c.texto, /5 s de reproducción a 5200 ms/)
+  assert.match(c.texto, /observado: 20\.1 s de video en 20\.3 s reales \(ritmo 0\.99×\), 0 salto/)
+  assert.match(c.texto, /saltado «The Big Bang Theory 24\/7» \(la fuente\)/)
+  assert.doesNotMatch(c.texto, /cdn\.ejemplo\.com/)
+  // sin pasos de contenido no hay anotación
+  assert.ok(!anotaciones(ok1(), SECRETOS).map(decodificar).some(x => x.titulo === 'Series, TV en vivo y 24/7'))
+  // un fallo la pone en error
+  R.pasos[R.pasos.length - 1] = { n: 17, nombre: 'canal 24/7: arranca (>5 s en ≤30 s), el tiempo avanza y no se repite', ok: false, estado: 'fallo', ms: 40000, error: 'se repite', detalle: { nombre: 'Big Bang 24/7', observado: { reproducidoS: 12, paredS: 20, ritmo: 0.6, saltos: [{ de: 40.2, a: 3.1 }] } } }
+  assert.equal(anotaciones(R, SECRETOS).map(decodificar).find(x => x.titulo === 'Series, TV en vivo y 24/7').nivel, 'error')
+})

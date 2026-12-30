@@ -50,15 +50,40 @@ pasos de puesta en marcha en [`para-johan/PASOS.md`](para-johan/PASOS.md).
       cayó fuera de una flecha que sí recibe toques (coordenadas de Appium), cierra con click por JavaScript y queda como **aviso**.
       **Ver otra película** (si el reproductor anterior siguió abierto, la prueba lo cierra por JavaScript y lo apunta; si Appium no
       contesta al toque en «Ver», manda lo que pasó en la página) y Volver otra vez;
-   7. recoge los eventos de fallo que la app guardó (`no_arranca`…), los errores de la página y la consola de Safari.
+   7. **series, TV en vivo y canales 24/7** (30-dic, `scripts/lib/pasos-contenidos.mjs`; detalle abajo);
+   8. recoge los eventos de fallo que la app guardó (`no_arranca`…), los errores de la página y la consola de Safari.
 4. Siempre (también si falla): graba el **video de la pantalla**, hace capturas, escribe `resultado.json` y `resumen.md`.
+
+### Series, TV en vivo y canales 24/7 (pasos 13-20 del recorrido)
+
+Todo con un **toque táctil real** sobre lo que toca una persona, porque la regla del gesto de iPhone (`play()` con sonido solo dentro
+de un toque) es lo que esta prueba existe para comprobar. «Arranca» = **5 s de reproducción** desde el primer `playing` (no
+`currentTime` absoluto: un canal en vivo no empieza en 0), medidos por la propia página (`marcarAvance`/`leerAvance` de `pagina.mjs`),
+con la misma pregunta de idioma y el mismo umbral que las películas.
+
+| Paso | Qué hace |
+|---|---|
+| elegir una serie con los capítulos 1 y 2 listos | abre hasta 5 fichas (primero Breaking Bad, From, El mentalista, Big Bang, Friends, Juego de Tronos si están en el catálogo), espera la lista de capítulos, pide a la app que compruebe el T1E1 y el T1E2 y se queda con las que los tienen en LISTA/TARDA (primero las de latino sin duda) |
+| serie: el capítulo 1 arranca | toca la **tarjeta del capítulo** en la ficha → 5 s de video en ≤30 s, con audio. Si la fuente de esa serie no responde prueba la siguiente (hasta 3) |
+| serie: «Siguiente capítulo» abre el capítulo 2 | saca los controles (toque fuera del centro), toca el botón **«Siguiente capítulo»** del reproductor; comprueba que la sesión pasó al capítulo `i+1` y que arranca |
+| TV en vivo: un canal arranca y avanza | abre «TV en vivo», busca el canal por su nombre, toca su **fila**; prueba en orden ESPN, ESPN 2, ESPN8 The Ocho (los que el vigía de ESPN tiene en verde), Globovisión y un canal de Pluto, y luego los primeros de «Venezuela»; hasta 4 candidatos. Tras los 5 s sigue mirando hasta 10 s de video (ritmo ≈ 1×) |
+| TV en vivo: ESPN Latinoamérica 1, 2 y 3 de 3 (cada uno con su Volver) | los ESPN nuevos en producción desde el 30-dic 2:51 a. m. Orden: ESPN 3 Latin America, ESPN 7 Latin America, ESPN Premium y, de reserva, ESPN Latin America, 2, 4, 5, 6 y ESPN Deportes. Cada ranura prueba hasta 3 canales (los usados no se repiten): 5 s de video en ≤30 s, con audio, y 10 s de video a ritmo real **sin saltos atrás**. Señal caída = «fuente», se dice y se pasa al siguiente; un canal que la PWA **no muestra** en su lista es un **HALLAZGO** (aviso, se cuenta y se pasa al siguiente) |
+| canal 24/7 | igual con Big Bang 24/7 (el del bucle del 29-dic), Friends, Los Simpson y El joven Sheldon. Observa 20 s de video: **el tiempo no puede retroceder** (un salto atrás de más de 1 s = el video se repite = fallo) y tiene que ir a ritmo real |
+| Volver (serie / TV / 24/7) | el mismo «Volver» de las películas (`volver.mjs`), tras cada uno |
+
+**De quién es un fallo** (`scripts/lib/contenidos.mjs`): si una señal no arranca porque la app agotó sus opciones («No disponible»,
+«Este canal no está disponible ahora»), Safari no pudo reproducirla (MEDIA_ERR) o la app seguía probando otras opciones, es **de la
+fuente**: la prueba lo dice, pasa al siguiente candidato y, si sirve otro, el paso queda ✔ (con lo saltado en el detalle). Si **ninguno**
+responde, el paso queda en **aviso** («es de la fuente, no de la app»), nunca en fallo. Es **de la app** (fallo) lo que tiene evidencia
+propia: «Toca para ver» que no se va tras un toque real, video sin audio, cuenta sin pantalla libre y un 24/7 que se repite; esas no las
+borra otra señal que sí funcione. Si algo falla sin que nadie diga por qué y otra señal sirve, queda en aviso.
 
 **Estados de cada paso**: ✔ ok · ✖ fallo · ! aviso (funcionó con un tropiezo que un usuario notaría, p. ej. la pregunta de idioma)
 · ? no verificable (el simulador no pudo comprobarlo) · ⤼ saltado (sin tiempo, o no hacía falta). **Veredicto**: OK (todo ✔),
 PARCIAL (nada ✖, pero algo !, ? o ⤼; el job sale en verde con un aviso) o FALLO.
 
 **Tiempo**: cada paso tiene presupuesto y se salta si no queda tiempo para él (se reserva lo del último paso y el cierre). El tope del
-recorrido es lo que antes llegue: `LIMITE_MIN` (14 por defecto) o el tope del job (`JOB_TOPE_MIN`, 25 por defecto; el inicio del job sale
+recorrido es lo que antes llegue: `LIMITE_MIN` (14 por defecto; 20 en el workflow) o el tope del job (`JOB_TOPE_MIN`, 25 por defecto; el inicio del job sale
 del proceso `Runner.Worker`) menos `RESERVA_MIN` (4) para cerrar el video y subir. Así el recorrido termina con veredicto, anotaciones y el
 video bien cerrado aunque el Mac vaya lento (el 29-dic GitHub canceló el job a los 25 min y no quedó nada de eso).
 
@@ -70,7 +95,7 @@ WebDriver. Sin tiempo, se omiten y queda anotado.
 - **Servidor de CZ Play**: `/opt/iphone-pruebas/resultados/<AAAAMMDD-HHMM>-<sha>/` (hora de Caracas). Se suben solos por SFTP con
   una llave que solo puede escribir ahí. Se borran a los 14 días. No hay que bajar nada de GitHub.
 - **Resumen** en la propia corrida (pestaña *Summary*): tabla de pasos y tiempos de arranque.
-- **Anotaciones** de la corrida (como mucho 8): veredicto, pasos con su tiempo, arranque y estado del `<video>` (readyState,
+- **Anotaciones** de la corrida (como mucho 7; una es «Series, TV en vivo y 24/7»): veredicto, pasos con su tiempo, arranque y estado del `<video>` (readyState,
   networkState, error, currentTime, audio), el error exacto si falló, capturas fallidas, el final útil del registro de Appium,
   cómo quedó WebDriverAgent y la carpeta subida. **Se leen sin iniciar sesión** (el repo es público):
   `GET https://api.github.com/repos/<dueño>/iphone-pruebas/commits/<sha>/check-runs` → `id` → `GET …/check-runs/<id>/annotations`.
@@ -116,6 +141,8 @@ scripts/preparar-wda.mjs       compila WebDriverAgent a la caché (.wda) si no e
 scripts/lib/lanzar-wda.mjs     lanza el WDA compilado y espera al 8100, relanzando si XCTest se rinde (registro en privado/xcodebuild-wda-test.log)
 scripts/correr.mjs             orquesta Appium + video + recorrido y escribe los resultados
 scripts/lib/recorrido.mjs      el recorrido (pasos)
+scripts/lib/pasos-contenidos.mjs   series, TV en vivo y canales 24/7 (toque en tarjeta/fila/«Siguiente capítulo», medida de avance)
+scripts/lib/contenidos.mjs     qué probar y de quién es un fallo (de la app o de la fuente); sin simulador
 scripts/lib/pagina.mjs         funciones que corren DENTRO de la página
 scripts/lib/abrir.mjs          paso «abrir la PWA»: espera por tiempo, qué página tiene WebDriver, contextos
 scripts/lib/globos.mjs         cierra los globos nativos de Safari (TipKit) tocando su X por WDA

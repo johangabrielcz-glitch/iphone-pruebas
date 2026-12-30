@@ -9,6 +9,7 @@ import { ordenarCandidatas, bastantes, elegirRespuesta, juzgarArranque } from '.
 import { clasificarToqueVolver, hayQuePausar, veredictoVolver, textoToque } from './volver.mjs'
 import { abrirPwa } from './abrir.mjs'
 import { cerrarGlobo } from './globos.mjs'
+import { pasosContenidos } from './pasos-contenidos.mjs'
 
 const dormir = ms => new Promise(r => setTimeout(r, ms))
 
@@ -365,6 +366,10 @@ export async function recorrido(ctx) {
   // ───── 7. Ver otra cosa ─────
   await paso('Ver otra película: arranca igual', async () => verYMedir(elegidas[1] ?? elegidas[0], '07'), { presupuestoMs: (lento ? 240 : 150) * 1000, minimoMs: (lento ? 120 : 75) * 1000 })
   await paso('Volver otra vez', () => volver('08-volver-2'), { presupuestoMs: (lento ? 120 : 75) * 1000, minimoMs: 30_000 })
+
+  // ───── 7b. Series, TV en vivo y canales 24/7 (pasos-contenidos.mjs) ─────
+  // Un toque táctil real en la tarjeta del capítulo, el botón «Siguiente capítulo», la fila del canal y Volver de cada uno.
+  await pasosContenidos(ctx, { esperar, tocar, volver, quitarGlobo, noVerificable, saltado })
 
   // ───── 8. Lo que dejó la app ─────
   await paso('errores y eventos de la app', async () => {

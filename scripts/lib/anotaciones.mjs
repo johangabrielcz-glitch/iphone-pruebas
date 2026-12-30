@@ -9,7 +9,7 @@
 import { limpiar } from './limpiar.mjs'
 import { SIMBOLO, estadoDe } from './estados.mjs'
 
-export const MAX_ANOTACIONES = 6
+export const MAX_ANOTACIONES = 7
 export const MAX_TEXTO = 900
 
 const escDatos = s => String(s).replace(/%/g, '%25').replace(/\r/g, '%0D').replace(/\n/g, '%0A')
@@ -70,6 +70,22 @@ function lineaVideo(p) {
   ].join('\n')
 }
 
+/** Los pasos de series, TV en vivo y canales 24/7 (pasos-contenidos.mjs): los que abren contenido y miden su avance. */
+export const esPasoDeContenido = p => /^(serie: |TV en vivo: |canal 24\/7: )/.test(p.nombre) && !/^serie: elegir/.test(p.nombre)
+
+function lineaContenido(p) {
+  const d = p.detalle
+  if (!d) return `${SIMBOLO[estadoDe(p)] || '✖'} ${p.n}. ${p.nombre}: sin medidas (${p.error ? 'falló antes de medir' : '—'})`
+  const f = d.final || {}, o = d.observado
+  const err = f.err ? `${f.err.code}${f.err.msg ? ` «${f.err.msg}»` : ''}` : '-'
+  return [
+    `${SIMBOLO[estadoDe(p)] || '✖'} ${p.n}. «${d.nombre ?? '?'}»: primer avance ${d.primerAvanceMs ?? 'nunca'} ms, 5 s de reproducción a ${d.cincoSegundosMs ?? 'nunca'} ms${d.umbralMs ? ` (umbral ${d.umbralMs / 1000} s)` : ''}, gesto ${d.gesto ?? '?'}${d.capituloAbierto ? `, capítulo ${d.capituloAbierto.capitulo} (esperado ${d.capituloAbierto.esperado})` : ''}`,
+    `  <video> readyState=${f.rs ?? '?'} networkState=${f.ns ?? '?'} error=${err} currentTime=${f.t ?? '?'} pausado=${f.pausado ?? '?'} ${f.formato ?? '?'} ${f.ancho ?? '?'}×${f.alto ?? '?'} · audio ${d.audio ? 'sí' : 'NO'}${d.audioVerificable ? '' : ' (no verificable)'}${d.sesion?.stream ? ` · emisión «${d.sesion.stream}»` : ''}`,
+    ...(o ? [`  observado: ${o.reproducidoS} s de video en ${o.paredS ?? '?'} s reales (ritmo ${o.ritmo ?? '?'}×), ${o.saltos?.length ?? 0} salto(s) atrás${o.saltos?.length ? ` (${o.saltos.slice(0, 2).map(x => `${x.de}→${x.a} s`).join(', ')})` : ''}, ${o.seeks ?? 0} seek(s)`] : []),
+    ...((d.candidatos || []).filter(c => c.clase !== 'ok').slice(0, 3).map(c => `  saltado «${c.nombre}» (${c.clase === 'fuente' ? 'la fuente' : 'sin explicación de la fuente'}): ${String(c.motivo ?? '').slice(0, 160)}`)),
+  ].join('\n')
+}
+
 /**
  * Las anotaciones de una corrida, a partir de `resultado.json` (R). Devuelve las líneas listas para imprimir.
  * `secretos`: lo que no puede salir (cuenta de prueba, dirección de CZ Play).
@@ -105,6 +121,9 @@ export function anotaciones(R, secretos = []) {
 
   const vers = (R.pasos || []).filter(p => /^Ver/.test(p.nombre))
   if (vers.length) out.push(comando(vers.every(p => p.ok) ? 'notice' : vers.some(p => estadoDe(p) === 'fallo') ? 'error' : 'warning', 'Video', vers.map(lineaVideo).join('\n'), secretos))
+
+  const contenidos = (R.pasos || []).filter(esPasoDeContenido)
+  if (contenidos.length) out.push(comando(contenidos.every(p => p.ok) ? 'notice' : contenidos.some(p => estadoDe(p) === 'fallo') ? 'error' : 'warning', 'Series, TV en vivo y 24/7', [R.contenidos?.series ? `series probadas: ${R.contenidos.series.probadas?.map(x => `${x.titulo} ${(x.estados || []).join('/') || x.motivo || '?'}`).join(' · ')}` : null, ...contenidos.map(lineaContenido)].filter(Boolean).join('\n'), secretos))
 
   if (!ok) {
     // Primero lo que falló de verdad; luego lo que el simulador no pudo comprobar (con los intentos de giro).

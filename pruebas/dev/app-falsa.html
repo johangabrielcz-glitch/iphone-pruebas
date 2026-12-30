@@ -4,24 +4,73 @@
 <style>body{margin:0;background:#050912;color:#fff;font:16px -apple-system,sans-serif}button,input{font:inherit}button{min-height:48px;padding:0 18px;margin:8px}input{height:44px;margin:6px;width:80%}</style></head>
 <body><div id="raiz"></div>
 <script>
-// Imita SOLO lo que toca el recorrido: window.__cz.{ctl,e}, el formulario, la ficha con «Ver», el reproductor girado en vertical y Volver.
+// Imita SOLO lo que toca el recorrido: window.__cz.{ctl,e}, el formulario, la ficha con «Ver», el reproductor girado en vertical y Volver,
+// y (30-dic) series con capítulos y «Siguiente capítulo», «TV en vivo» con buscador y canales 24/7. Escenarios por #hash (se pueden juntar):
+//   #fuente-caida-tv   ESPN y ESPN 2 no tienen señal (la app agota opciones): la prueba tiene que saltar a otro canal sin dar fallo de la app
+//   #todos-caidos-tv   ningún canal de TV responde: aviso, no fallo
+//   #bucle247          el 24/7 de Big Bang se repite cada 6 s (el bucle del 29-dic): fallo de la app
+//   #sin-sig           el reproductor no ofrece «Siguiente capítulo»: fallo
+//   #serie-sin-fuente  la serie preferida no tiene fuente: se salta a otra
+//   #sig-roto          el botón «Siguiente capítulo» no hace nada: fallo
+//   #espn-fuente-caida ESPN 3 y ESPN 7 Latam no tienen señal: la prueba salta al siguiente de la lista y sigue (no es fallo de la app)
+//   #espn-oculto       ESPN 7 Latam no sale en la lista de la app: HALLAZGO (aviso), y se pasa al siguiente
+//   #espn-retrocede    ESPN Premium retrocede el tiempo (clip de 6 s en bucle): aviso de salto atrás (en vivo no es fallo firme)
+//   #espn-sin-audio    ESPN 3 Latam suena mudo: fallo de la app
+//   #reajuste247       el 24/7 de Big Bang arranca en el segundo 30 y al 1,2 s se reajusta al 2 (como un punto «al aire» corregido): NO es fallo
 // Como la PWA: los controles se esconden a los 4 s si el video avanza, un toque fuera los saca o los quita, y en el PRIMER «Ver»
 // (salvo con #sin-pregunta en la dirección) sale la pregunta de idioma centrada, que se come los toques de su cuadro.
 const sig = v => ({ value: v })
+const sigR = v => { let x = v; return { get value() { return x }, set value(n) { x = n; pintar() } } }
+const H = location.hash
 const titulos = Array.from({ length: 8 }, (_, i) => ({ id: 'tt' + (1000 + i), titulo: 'Película falsa ' + (i + 1) }))
 const params = new URLSearchParams(location.search)
 const video = document.createElement('video'); video.setAttribute('playsinline', ''); video.muted = false
 Object.assign(video.style, { position: 'absolute', inset: '0', width: '100%', height: '100%', objectFit: 'contain' })
-const ctl = { sesion: { fase: sig('CARGANDO') }, catalogo: sig({ peliculas: [] }), disponibilidad: sig({}), ver: sig(null), espera: sig(null), avisos: sig(null), bloqueo: sig(null) }
+const ctl = { sesion: { fase: sig('CARGANDO') }, catalogo: sig({ peliculas: [], series: [], titulo: () => null, canal: () => null, canales: () => [] }), disponibilidad: sig({}), ver: sig(null), espera: sig(null), avisos: sig(null), bloqueo: sig(null) }
 let pantalla = 'cargando', usuario = '', clave = '', error = '', entrando = false, controles = false, pregunta = null, vistos = 0, ocultar = null
 const conPregunta = !/sin-pregunta|pregunta-encima/.test(location.hash)
 const mostrarControles = si => { controles = si; clearTimeout(ocultar); if (si) ocultar = setTimeout(() => { if (!video.paused) { controles = false; pintar() } }, 4000); pintar() }
-const reproducir = () => { video.setAttribute('src', 'medios/prueba.mp4'); video.load(); video.play().catch(() => {}) }
-ctl.cerrarReproductor = () => { ctl.ver.value = null; pregunta = null; video.removeAttribute('src'); video.load(); controles = false; pintar() }
+const reproducir = (src = 'medios/prueba.mp4', loop = false) => { video.loop = loop; video.removeAttribute('src'); video.setAttribute('src', src); video.load(); video.play().catch(() => {}) }
+let silenciar = false
+video.addEventListener('playing', () => { if (silenciar) video.muted = true; const v = ctl.ver.value; if (v) v.cargando = false })
+ctl.cerrarReproductor = () => { ctl.ver.value = null; pregunta = null; v247 = false; video.loop = false; video.removeAttribute('src'); video.load(); controles = false; pintar() }
 ctl.cerrarSesion = () => { ctl.sesion.fase.value = 'FUERA'; pantalla = 'login'; pintar() }
-window.__cz = { ctl, e: { ir(id) { pantalla = id; if (id.startsWith('ficha:')) { const t = id.slice(6); setTimeout(() => { const lista = window.__faltaLatino === t ? ['INGLES'] : ['LATINO']; ctl.disponibilidad.value = { ...ctl.disponibilidad.value, [t]: { estado: 'LISTA', calidades: [720], idiomas: lista } }; pintar() }, 600) } pintar() } } }
-setTimeout(() => { ctl.catalogo.value = { peliculas: titulos }; ctl.sesion.fase.value = 'FUERA'; pantalla = 'login'; pintar() }, 400)
-function verTitulo(t) {
+// ── Series: la portada trae el título sin capítulos; la ficha los trae (meta) y la app comprueba los que se ven. ──
+const mkSerie = (id, titulo, temporadas) => ({ id, titulo, tipo: 'series', _caps: temporadas.flatMap((n, k) => Array.from({ length: n }, (_, j) => ({ t: k + 1, e: j + 1, nombre: 'Episodio ' + (j + 1) }))), capitulos: [] })
+const series = [mkSerie('tt0903747', 'Serie falsa A', [4, 3]), mkSerie('tt9813792', 'Serie falsa B', [3]), mkSerie('tt1196946', 'Serie falsa C', [3])]
+const catalogo = { peliculas: [], series: [], titulo(id) { return [...this.peliculas, ...this.series].find(x => x.id === id) || null }, canal(id) { return todosLosCanales().find(c => c.id === id) || null }, canales(cat) { return todosLosCanales().filter(c => c.cat === cat) } }
+// ── Canales: la lista completa llega tras abrir «TV en vivo» (como la real: miles). ──
+let canalesCargados = false
+const base = [['cztv:ESPN.us', 'ESPN'], ['cztv:ESPN2.us', 'ESPN 2'], ['cztv:ESPN8TheOcho.us', 'ESPN8 The Ocho'], ['cztv:Globovision.ve', 'Globovision'], ['cztv:Colombeia.ve', 'Colombeia'], ['cztv:IVC.ve', 'IVC']]
+const espnLatam = [['cztv:ESPN3LatinAmerica.us', 'ESPN 3 Latin America'], ['cztv:ESPN7LatinAmerica.us', 'ESPN 7 Latin America'], ['cztv:ESPNPremium.ar', 'ESPN Premium'], ['cztv:ESPNLatinAmerica.us', 'ESPN Latin America'], ['cztv:ESPN2LatinAmerica.us', 'ESPN 2 Latin America'], ['cztv:ESPN4LatinAmerica.us', 'ESPN 4 Latin America'], ['cztv:ESPN5LatinAmerica.us', 'ESPN 5 Latin America'], ['cztv:ESPN6LatinAmerica.us', 'ESPN 6 Latin America'], ['cztv:ESPNDeportes.us', 'ESPN Deportes']]
+const todosLosCanales = () => !canalesCargados ? [] : [...base.map(([id, nombre]) => ({ id, nombre, cat: 'Venezuela' })), ...espnLatam.filter(([id]) => !(/espn-oculto/.test(H) && id === 'cztv:ESPN7LatinAmerica.us')).map(([id, nombre]) => ({ id, nombre, cat: 'Deportes' })), ...Array.from({ length: 40 }, (_, i) => ({ id: 'cztv:Relleno' + i, nombre: 'Canal relleno ' + i, cat: 'Noticias' })),
+  { id: 'cz247:tt0898266', nombre: 'The Big Bang Theory 24/7', cat: 'Series 24/7' }, { id: 'cz247:tt0108778', nombre: 'Friends 24/7', cat: 'Series 24/7' }]
+const norm = t => t.toLowerCase().normalize('NFD').replace(/\p{M}+/gu, '')
+const caidos = () => (/todos-caidos-tv/.test(H) ? () => true : /fuente-caida-tv/.test(H) ? id => /ESPN\.us|ESPN2\.us/.test(id) : /espn-fuente-caida/.test(H) ? id => /ESPN3Latin|ESPN7Latin/.test(id) : () => false)
+let ses = null // lo que cuelga de window.__czSes
+const estadoSes = () => { const v = ctl.ver.value; if (!v) return null; const r = { titulo: v.titulo || null, capitulo: v.capitulo || 0, canal: v.canal || null, enVivo: !!v.canal, cargando: !!v.cargando, reproduciendo: !video.paused, agotado: !!v.agotado, pideToque: false, terminado: false, aviso: v.aviso || null, mensaje: null, hayCapituloSiguiente: !/sin-sig/.test(H) && !!v.titulo && !!(v.titulo.capitulos || [])[(v.capitulo || 0) + 1], buffer: 100 }; return r }
+const publicarSes = () => { const e = estadoSes(); window.__czSes = e ? { estado: e, actualF: { stream: { name: v247 ? '24/7 · T10E3' : 'stream falso' } } } : undefined }
+let v247 = false
+const e = { pila: [], get actual() { return pantalla }, categoria: sigR('Venezuela'), buscaCanal: sigR(''), canal: sigR(0), temporadas: sigR({}),
+  ponerTemporada(id, t) { this.temporadas.value = { ...this.temporadas.value, [id]: t } },
+  volver() { if (pantalla === 'player') pantalla = 'ficha'; return true },
+  ir(id) {
+    pantalla = id
+    if (id === 'live' && !canalesCargados) setTimeout(() => { canalesCargados = true; pintar() }, 800)
+    if (id.startsWith('ficha:')) {
+      const t = id.slice(6)
+      const sr = series.find(x => x.id === t)
+      if (sr) { if (!sr.capitulos.length) setTimeout(() => { sr.capitulos = sr._caps; pintar() }, 500) }
+      else setTimeout(() => { const lista = window.__faltaLatino === t ? ['INGLES'] : ['LATINO']; ctl.disponibilidad.value = { ...ctl.disponibilidad.value, [t]: { estado: 'LISTA', calidades: [720], idiomas: lista } }; pintar() }, 600)
+    }
+    pintar()
+  } }
+ctl.consultarCapitulos = (t, idx) => setTimeout(() => { const d = { ...ctl.disponibilidad.value }; for (const i of idx) { const c = t.capitulos[i]; if (!c) continue; d[`${t.id}:${c.t}:${c.e}`] = /serie-sin-fuente/.test(H) && t.id === 'tt0903747' ? { estado: 'NO_DISPONIBLE', calidades: [], idiomas: [] } : { estado: 'LISTA', calidades: [720], idiomas: ['LATINO', 'INGLES'] } } ctl.disponibilidad.value = d; pintar() }, 600)
+ctl.consultarCanales = cs => setTimeout(() => { const d = { ...ctl.disponibilidad.value }; for (const c of cs) d[c.id] = { estado: 'LISTA', calidades: [720], idiomas: [] }; ctl.disponibilidad.value = d; pintar() }, 500)
+ctl.cancelarEspera = () => false
+window.__cz = { ctl, e }
+setTimeout(() => { catalogo.peliculas = titulos; catalogo.series = series; ctl.catalogo.value = catalogo; ctl.sesion.fase.value = 'FUERA'; pantalla = 'login'; pintar() }, 400)
+function verPelicula(t) {
   try { video.load(); const p = video.play(); p && p.catch(() => {}) } catch (e) {}
   ctl.ver.value = { titulo: t }; pintar()
   // #pregunta-encima: el video arranca, y a los 8 s sale la pregunta y se queda (como el 29-dic, cuando la prueba reanudó el video
@@ -30,6 +79,37 @@ function verTitulo(t) {
   if (conPregunta && vistos++ === 0) { setTimeout(() => { if (ctl.ver.value) { pregunta = { texto: 'El latino no está respondiendo ahora.', pregunta: '¿Seguir en inglés?' }; pintar() } }, 2500); return }
   reproducir()
 }
+
+// ── Series, canales y 24/7 ──
+function desbloquear() { try { video.load(); const p = video.play(); p && p.catch(() => {}) } catch (e) {} }
+ctl.verTitulo = (t, i = 0) => {
+  if (t.tipo !== 'series') return verPelicula(t)
+  desbloquear(); v247 = false
+  ctl.ver.value = { titulo: t, capitulo: i, canal: null, cargando: true }; pintar(); reproducir()
+}
+ctl.verCanal = c => {
+  silenciar = false; video.muted = false
+  desbloquear()
+  const es247 = c.id.startsWith('cz247:'); v247 = es247
+  const cae = caidos()(c.id)
+  ctl.ver.value = { titulo: null, capitulo: 0, canal: c, cargando: !cae, agotado: cae, aviso: cae ? 'Este canal no está disponible ahora. Elige otro canal de la lista.' : null }
+  pintar()
+  if (cae) return
+  // #bucle247: el 24/7 de Big Bang se repite (clip de 6 s en bucle): el tiempo retrocede.
+  if (es247 && /bucle247/.test(H) && c.id === 'cz247:tt0898266') reproducir('medios/corto.mp4', true)
+  else if (/espn-retrocede/.test(H) && c.id === 'cztv:ESPNPremium.ar') reproducir('medios/corto.mp4', true)
+  else if (/espn-sin-audio/.test(H) && c.id === 'cztv:ESPN3LatinAmerica.us') { silenciar = true; reproducir(); video.muted = true }
+  else if (es247 && /reajuste247/.test(H) && c.id === 'cz247:tt0898266') {
+    reproducir()
+    video.addEventListener('loadedmetadata', () => { video.currentTime = 30 }, { once: true })
+    video.addEventListener('playing', () => setTimeout(() => { video.currentTime = 2 }, 1200), { once: true })
+  } else reproducir()
+}
+ctl.siguienteCapitulo = () => {
+  const v = ctl.ver.value; if (!v || !v.titulo || /sig-roto/.test(H)) return
+  v.capitulo++; v.cargando = true; pintar(); reproducir()
+}
+setInterval(() => { const antes = window.__czSes && window.__czSes.estado; publicarSes(); if (antes && JSON.stringify(antes) !== JSON.stringify(window.__czSes && window.__czSes.estado)) { /* nada: solo mantiene la sesión al día */ } }, 400)
 function pintar() {
   const r = document.getElementById('raiz'); r.textContent = ''
   const b = (txt, fn, dis, attrs = {}) => { const x = document.createElement('button'); x.textContent = txt; x.disabled = !!dis; x.onclick = fn; Object.entries(attrs).forEach(([k, v]) => x.setAttribute(k, v)); r.appendChild(x); return x }
@@ -40,6 +120,8 @@ function pintar() {
     const host = document.createElement('div'); host.setAttribute('data-video', ''); host.style.cssText = 'position:absolute;inset:0'; host.appendChild(video)
     host.onclick = () => mostrarControles(!controles)
     raiz.appendChild(host)
+    if (controles && estadoSes()?.hayCapituloSiguiente) { const sg = document.createElement('button'); sg.setAttribute('aria-label', 'Siguiente capítulo'); sg.textContent = 'Siguiente capítulo'; sg.style.cssText = 'position:absolute;bottom:16px;right:16px;height:44px;z-index:3'; sg.onclick = ev => { ev.stopPropagation(); ctl.siguienteCapitulo() }; raiz.appendChild(sg) }
+    if (ctl.ver.value.aviso) { const av = document.createElement('div'); av.textContent = ctl.ver.value.aviso; av.style.cssText = 'position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);background:#172538;padding:14px;z-index:4'; raiz.appendChild(av) }
     if (controles) { const a = document.createElement('button'); a.setAttribute('aria-label', 'ATRAS'); a.innerHTML = '<svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7" stroke="#fff" fill="none" stroke-width="2.2"/></svg>'; a.style.cssText = 'position:absolute;top:16px;left:16px;width:44px;height:44px;min-height:0;padding:0;margin:0;z-index:3' /* sin texto, como la de la PWA */; a.onclick = ev => { ev.stopPropagation(); ctl.cerrarReproductor() }; raiz.appendChild(a) }
     if (pregunta) {
       const q = document.createElement('div'); q.setAttribute('data-prueba', 'pregunta-idioma'); q.onclick = ev => ev.stopPropagation()
@@ -56,10 +138,35 @@ function pintar() {
     for (const n of ['Usuario', 'Contraseña']) { const i = document.createElement('input'); i.setAttribute('aria-label', n); i.type = n === 'Usuario' ? 'text' : 'password'; i.value = n === 'Usuario' ? usuario : clave; i.oninput = () => { if (n === 'Usuario') usuario = i.value; else clave = i.value; pintar(); document.querySelector(`input[aria-label="${n}"]`).focus() }; r.appendChild(i) }
     if (error) r.append(error)
     b(entrando ? 'Entrando…' : 'Entrar', () => { entrando = true; pintar(); setTimeout(() => { entrando = false; if (usuario === 'ok' && clave === 'clave') { ctl.sesion.fase.value = 'DENTRO'; pantalla = 'inicio'; error = '' } else error = 'Usuario o contraseña incorrectos'; pintar() }, 500) }, !(usuario && clave) || entrando)
+  } else if (pantalla.startsWith('ficha:') && series.some(x => x.id === pantalla.slice(6))) {
+    const sr = series.find(x => x.id === pantalla.slice(6))
+    r.append('Serie ' + sr.titulo)
+    const ts = [...new Set(sr.capitulos.map(c => c.t))]
+    const tv = e.temporadas.value[sr.id] ?? ts[0]
+    const chips = document.createElement('div'); for (const t of ts) { const bt = document.createElement('button'); bt.textContent = 'Temporada ' + t; bt.onclick = () => e.ponerTemporada(sr.id, t); chips.appendChild(bt) } r.appendChild(chips)
+    const fila = document.createElement('div'); fila.className = 'fila'; fila.setAttribute('data-lista', `eps:${sr.id}:${tv}`); fila.style.cssText = 'display:flex;overflow-x:auto;gap:11px;padding:12px 16px'
+    sr.capitulos.forEach((c, i) => {
+      if (c.t !== tv) return
+      const d = ctl.disponibilidad.value[`${sr.id}:${c.t}:${c.e}`]
+      const card = document.createElement('div'); card.className = 'toque'; card.style.cssText = 'flex:none;width:230px;height:130px;background:#172538;padding:8px'
+      card.textContent = `E${c.e} · ${c.nombre} · ${d ? d.estado : 'Comprobando…'}`
+      if (!(d && d.estado === 'NO_DISPONIBLE')) card.onclick = () => ctl.verTitulo(sr, i)
+      fila.appendChild(card)
+    })
+    r.appendChild(fila)
+  } else if (pantalla === 'live') {
+    r.append('TV en vivo')
+    const campo = document.createElement('input'); campo.setAttribute('aria-label', 'Buscar canal'); campo.value = e.buscaCanal.value; r.appendChild(campo)
+    const q = norm(e.buscaCanal.value.trim())
+    const lista = document.createElement('div'); lista.setAttribute('data-lista', 'live'); lista.style.cssText = 'overflow-y:auto'
+    const cs = todosLosCanales().filter(c => !q || norm(c.nombre).includes(q)).sort((a, b) => (norm(a.nombre).startsWith(q) ? 0 : 1) - (norm(b.nombre).startsWith(q) ? 0 : 1) || (norm(a.nombre) < norm(b.nombre) ? -1 : 1)).slice(0, 10)
+    if (!canalesCargados) r.append('Cargando canales…')
+    for (const c of cs) { const f = document.createElement('div'); f.className = 'toque'; f.setAttribute('data-canal', c.id); f.style.cssText = 'height:53px;margin:4px 0;background:#101a29;display:flex;align-items:center;padding:0 10px'; f.textContent = c.nombre; f.onclick = () => ctl.verCanal(c); lista.appendChild(f) }
+    r.appendChild(lista)
   } else if (pantalla.startsWith('ficha:')) {
     const t = pantalla.slice(6), d = ctl.disponibilidad.value[t]
     r.append('Ficha ' + t)
-    b(!d ? 'Comprobando…' : 'Ver', () => verTitulo(titulos.find(x => x.id === t)), !d)
+    b(!d ? 'Comprobando…' : 'Ver', () => verPelicula(titulos.find(x => x.id === t)), !d)
   } else r.append('Inicio ' + ctl.sesion.fase.value)
 }
 addEventListener('resize', pintar)
